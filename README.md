@@ -73,3 +73,37 @@ export default defineConfig([
 ])
 
 ```
+
+# NearShare PWA
+
+NearShare is configured as an installable Progressive Web App. The PWA assets live in `public/`:
+
+- `manifest.webmanifest` — app identity, display mode, icons, and Android Web Share Target registration.
+- `sw.js` — app-shell caching and incoming Share Target request handling.
+- `pwa-192x192.png`, `pwa-512x512.png`, `pwa-maskable-512x512.png` — install icons.
+- `apple-touch-icon.png` and favicon files — browser and iOS home-screen icons.
+
+## Android Share menu
+
+After deploying the app over HTTPS:
+
+1. Open `https://near-share.com` in Chrome on Android.
+2. Install NearShare using Chrome's **Install app** / **Add to Home screen** option.
+3. Open the installed app once so its service worker can activate.
+4. From another app, choose **Share** and select NearShare.
+5. NearShare stages the shared files/text. The user still enters a receiver's six-digit code and presses **Send**; sharing never transmits automatically.
+
+The Web Share Target API is supported by compatible Android browsers, notably Chrome. iOS supports installing the PWA and its home-screen icon, but iOS does not currently expose equivalent Web Share Target support to installed web apps. Receiving items from the native iOS Share sheet would require a native iOS Share Extension.
+
+## Build and deploy
+
+Build on the development computer (recommended for the small DigitalOcean Droplet):
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+```
+
+Deploy the contents of `dist/` to `/var/www/nearshare/dist/`, preserving the files at the root of that directory. The existing Nginx `/ws` reverse proxy and signaling server do not need to change. The service worker is served from `/sw.js` at the site root, which is required for it to control the whole app.
+
+After deployment, open the site in Chrome and allow the service worker to update. If an already-installed Android PWA does not show the Share target after the manifest updates, uninstall and reinstall NearShare, then open it once before testing the Share menu.

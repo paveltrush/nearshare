@@ -101,6 +101,14 @@ type StoredFileRecord = {
   blob: Blob
 }
 
+type SharedPayload = {
+  files?: File[]
+  text?: string
+  receivedAt?: number
+}
+
+const SHARED_PAYLOAD_KEY = 'pending-share-payload'
+
 function readSenderRecovery(): SenderRecovery | null {
   try {
     const raw = window.localStorage.getItem(SENDER_RECOVERY_KEY)
@@ -218,6 +226,28 @@ async function restoreSelectedFiles(): Promise<File[]> {
   }
 }
 
+async function consumeSharedPayload(): Promise<SharedPayload | null> {
+  const db = await openFilesDatabase()
+  try {
+    return await new Promise<SharedPayload | null>((resolve, reject) => {
+      const transaction = db.transaction(FILES_STORE_NAME, 'readwrite')
+      const store = transaction.objectStore(FILES_STORE_NAME)
+      const request = store.get(SHARED_PAYLOAD_KEY)
+      let payload: SharedPayload | null = null
+      request.onsuccess = () => {
+        payload = (request.result as SharedPayload | undefined) ?? null
+        if (payload) store.delete(SHARED_PAYLOAD_KEY)
+      }
+      request.onerror = () => reject(request.error ?? new Error('Could not read shared content'))
+      transaction.oncomplete = () => resolve(payload)
+      transaction.onerror = () => reject(transaction.error ?? new Error('Could not consume shared content'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Reading shared content was aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
 async function clearPersistedFiles(): Promise<void> {
   try {
     const db = await openFilesDatabase()
@@ -263,6 +293,7 @@ function App() {
   const [pairingStatus, setPairingStatus] = useState(initialRecovery ? 'Restoring your previous connection...' : '')
 
   const [error, setError] = useState('')
+  const [sharedContentNotice, setSharedContentNotice] = useState('')
 
   const [peerJoined, setPeerJoined] = useState(false)
 
@@ -296,6 +327,7 @@ function App() {
   const intentionalDisconnectRef = useRef(false)
   const recoveryAttemptRef = useRef(false)
   const recoveryStartedRef = useRef(false)
+  const shareImportStartedRef = useRef(false)
   const retryTimerRef = useRef<number | null>(null)
   const channelErrorTimerRef = useRef<number | null>(null)
   const pendingTextAcksRef = useRef<Map<string, PendingTextAck>>(new Map())
@@ -304,6 +336,60 @@ function App() {
   const senderStepRef = useRef(senderStep)
   screenRef.current = screen
   senderStepRef.current = senderStep
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.has('share-error')) {
+      setError('NearShare could not import the shared content. Please try sharing it again.')
+      window.history.replaceState({}, '', window.location.pathname)
+      return
+    }
+    if (!params.has('shared') || shareImportStartedRef.current) return
+    shareImportStartedRef.current = true
+
+    void consumeSharedPayload()
+      .then((payload) => {
+        if (!payload) return
+        const sharedFiles = Array.isArray(payload.files) ? payload.files : []
+        const sharedText = typeof payload.text === 'string' ? payload.text : ''
+        if (sharedFiles.length === 0 && !sharedText.trim()) return
+
+        if (sharedFiles.length > 0) {
+          setFiles((currentFiles) => {
+            const merged = [...currentFiles]
+            for (const sharedFile of sharedFiles) {
+              if (!merged.some((file) => file.name === sharedFile.name && file.size === sharedFile.size && file.lastModified === sharedFile.lastModified)) {
+                merged.push(sharedFile)
+              }
+            }
+            void persistSelectedFiles(merged).catch(() => {
+              // Shared files remain available in React state for this page load.
+            })
+            return merged
+          })
+        }
+        if (sharedText) setTextToSend(sharedText.slice(0, 100000))
+        setShareMode(sharedFiles.length > 0 ? 'files' : 'text')
+        if (!initialRecovery) {
+          setScreen('send')
+          setSenderStep('connect')
+        }
+        setSharedContentNotice(
+          sharedFiles.length > 0 && sharedText
+            ? `${sharedFiles.length} shared file(s) and text are ready. Connect to a device, review them, then send.`
+            : sharedFiles.length > 0
+              ? `${sharedFiles.length} shared file(s) are ready. Connect to a device, review them, then send.`
+              : 'Shared text is ready. Connect to a device, review it, then send.',
+        )
+      })
+      .catch(() => {
+        setError('Could not load the content shared with NearShare. Please try again.')
+      })
+      .finally(() => {
+        window.history.replaceState({}, '', window.location.pathname)
+      })
+
+  }, [])
 
   useEffect(() => {
     if (!initialRecovery || recoveryStartedRef.current) return
@@ -1310,6 +1396,7 @@ function App() {
     setReceivedTexts([])
     setCopiedTextId(null)
     setTextToSend('')
+    setSharedContentNotice('')
     setSentText('')
     setShareMode('files')
     setSenderContentType('files')
@@ -1582,6 +1669,7 @@ function App() {
     void clearPersistedFiles()
     setSentFiles([])
     setTextToSend('')
+    setSharedContentNotice('')
     setSentText('')
     setShareMode('files')
     setSenderContentType('files')
@@ -2036,6 +2124,7 @@ function App() {
 
             {senderStep === 'connect' && (
               <>
+                {sharedContentNotice && <div className="peer-connected" role="status"><strong>Content received from Share</strong><p>{sharedContentNotice}</p></div>}
                 <h1>Connect to a device</h1>
                 <p className="intro">Enter the six-digit code displayed on the receiving device.</p>
 
