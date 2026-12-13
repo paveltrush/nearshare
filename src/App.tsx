@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
 
-const SIGNALING_URL =
-  import.meta.env.VITE_SIGNALING_URL ||
-  `ws://${window.location.hostname}:3001`
+
 
 type Screen = 'home' | 'send' | 'receive'
 type SenderStep = 'connect' | 'files' | 'success'
 type SentFile = { name: string; size: number }
+type ShareMode = 'files' | 'text'
+type ReceivedText = { id: string; text: string; receivedAt: number }
+type PendingTextAck = { resolve: () => void; reject: (error: Error) => void; timeoutId: number }
 
 
 
@@ -40,6 +41,10 @@ type TransferMessage =
 
   | { type: 'file-end' }
 
+  | { type: 'text-share'; id: string; text: string }
+
+  | { type: 'text-share-ack'; id: string }
+
   | { type: 'session-end'; reason?: 'sender-disconnected' }
 
 
@@ -59,6 +64,10 @@ type IncomingFile = {
 }
 
 
+
+const SIGNALING_URL = import.meta.env.DEV
+  ? `ws://${window.location.hostname}:3001`
+  : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
 
 const CHUNK_SIZE = 64 * 1024
 
@@ -237,6 +246,10 @@ function App() {
   const [files, setFiles] = useState<File[]>([])
   const [senderStep, setSenderStep] = useState<SenderStep>(() => initialRecovery?.senderStep ?? 'connect')
   const [sentFiles, setSentFiles] = useState<SentFile[]>([])
+  const [shareMode, setShareMode] = useState<ShareMode>('files')
+  const [textToSend, setTextToSend] = useState('')
+  const [sentText, setSentText] = useState('')
+  const [senderContentType, setSenderContentType] = useState<ShareMode>('files')
   const [isSending, setIsSending] = useState(false)
 
   const [pairingCode, setPairingCode] = useState('')
@@ -260,6 +273,8 @@ function App() {
   const [transferProgress, setTransferProgress] = useState(0)
 
   const [receivedFiles, setReceivedFiles] = useState<string[]>([])
+  const [receivedTexts, setReceivedTexts] = useState<ReceivedText[]>([])
+  const [copiedTextId, setCopiedTextId] = useState<string | null>(null)
 
 
 
@@ -283,6 +298,8 @@ function App() {
   const recoveryStartedRef = useRef(false)
   const retryTimerRef = useRef<number | null>(null)
   const channelErrorTimerRef = useRef<number | null>(null)
+  const pendingTextAcksRef = useRef<Map<string, PendingTextAck>>(new Map())
+  const textMessageCounterRef = useRef(0)
   const screenRef = useRef(screen)
   const senderStepRef = useRef(senderStep)
   screenRef.current = screen
@@ -449,6 +466,8 @@ function App() {
     setTransferProgress(0)
 
     setReceivedFiles([])
+    setReceivedTexts([])
+    setCopiedTextId(null)
 
 
 
@@ -560,8 +579,18 @@ function App() {
   }
 
 
+  function clearPendingTextAcks(reason: string) {
+    for (const [id, pending] of pendingTextAcksRef.current) {
+      window.clearTimeout(pending.timeoutId)
+      pending.reject(new Error(reason))
+      pendingTextAcksRef.current.delete(id)
+    }
+  }
+
+
   function closePeerConnection() {
 
+    clearPendingTextAcks('The connection closed before the receiving device confirmed the text.')
     clearChannelErrorTimer()
 
     const channel = dataChannelRef.current
@@ -1071,7 +1100,7 @@ function App() {
       )
       setConnectionStatus(isRecovery ? 'Reconnecting...' : 'Connecting...')
 
-      const socket = new WebSocket(`ws://${window.location.hostname}:3001`)
+      const socket = new WebSocket(SIGNALING_URL)
       socketRef.current = socket
 
       socket.onopen = () => {
@@ -1278,6 +1307,12 @@ function App() {
     setTransferProgress(0)
 
     setReceivedFiles([])
+    setReceivedTexts([])
+    setCopiedTextId(null)
+    setTextToSend('')
+    setSentText('')
+    setShareMode('files')
+    setSenderContentType('files')
 
     setSenderStep('connect')
 
@@ -1357,6 +1392,32 @@ function App() {
 
 
 
+  async function copyReceivedText(text: string, id: string) {
+    try {
+      if (navigator.clipboard?.writeText && window.isSecureContext) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        // Fallback for HTTP/IP deployments where the Clipboard API may be unavailable.
+        const textarea = document.createElement('textarea')
+        textarea.value = text
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.focus()
+        textarea.select()
+        const copied = document.execCommand('copy')
+        textarea.remove()
+        if (!copied) throw new Error('Clipboard access is unavailable')
+      }
+      setCopiedTextId(id)
+      setError('')
+    } catch {
+      setError('Could not copy automatically. Select the text and copy it manually.')
+    }
+  }
+
+
   async function sendFiles() {
 
     const channel = dataChannelRef.current
@@ -1430,6 +1491,8 @@ function App() {
       setTransferProgress(100)
 
       setSentFiles(files.map((file) => ({ name: file.name, size: file.size })))
+      setSentText('')
+      setSenderContentType('files')
 
       setTransferStatus(`Sent ${files.length} file${files.length === 1 ? '' : 's'} successfully.`)
 
@@ -1455,10 +1518,73 @@ function App() {
 
 
 
+  async function sendText() {
+    const channel = dataChannelRef.current
+    const text = textToSend
+
+    if (!channel || channel.readyState !== 'open') {
+      setError('Wait until the direct connection is ready before sending text.')
+      return
+    }
+    if (!text.trim() || transferBusyRef.current || isSending) return
+
+    transferBusyRef.current = true
+    setIsSending(true)
+    setError('')
+    setTransferProgress(0)
+    setTransferStatus('Sending text...')
+
+    const messageId = `text-${Date.now()}-${++textMessageCounterRef.current}`
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeoutId = window.setTimeout(() => {
+          pendingTextAcksRef.current.delete(messageId)
+          reject(new Error('The receiving device did not confirm the text. Check the connection and try again.'))
+        }, 15_000)
+
+        pendingTextAcksRef.current.set(messageId, {
+          resolve,
+          reject,
+          timeoutId,
+        })
+
+        try {
+          channel.send(JSON.stringify({ type: 'text-share', id: messageId, text } satisfies TransferMessage))
+        } catch (err) {
+          window.clearTimeout(timeoutId)
+          pendingTextAcksRef.current.delete(messageId)
+          reject(err instanceof Error ? err : new Error('Could not send the text.'))
+        }
+      })
+
+      setSentFiles([])
+      setSentText(text)
+      setSenderContentType('text')
+      setTransferProgress(100)
+      setTransferStatus('Text delivered to the receiving device.')
+      clearSenderRecovery()
+      setSenderStep('success')
+    } catch (err) {
+      if (!intentionalDisconnectRef.current && screenRef.current === 'send') {
+        setError(getErrorMessage(err, 'Text transfer failed.'))
+        setTransferStatus('Text transfer failed.')
+      }
+    } finally {
+      transferBusyRef.current = false
+      setIsSending(false)
+    }
+  }
+
+
   function sendMoreFiles() {
     setFiles([])
     void clearPersistedFiles()
     setSentFiles([])
+    setTextToSend('')
+    setSentText('')
+    setShareMode('files')
+    setSenderContentType('files')
     setTransferStatus('')
     setTransferProgress(0)
     if (fileInputRef.current) fileInputRef.current.value = ''
@@ -1499,6 +1625,42 @@ function App() {
       }
 
 
+
+      if (message.type === 'text-share-ack') {
+        const pending = pendingTextAcksRef.current.get(message.id)
+        if (pending) {
+          window.clearTimeout(pending.timeoutId)
+          pendingTextAcksRef.current.delete(message.id)
+          pending.resolve()
+        }
+        return
+      }
+
+      if (message.type === 'text-share') {
+        if (typeof message.id !== 'string' || typeof message.text !== 'string') {
+          setError('Received an invalid text-sharing message.')
+          return
+        }
+
+        if (screenRef.current === 'receive') {
+          setReceivedTexts((current) => [
+            ...current,
+            { id: message.id, text: message.text, receivedAt: Date.now() },
+          ])
+          setTransferStatus('Received text successfully.')
+          setTransferProgress(100)
+
+          const channel = dataChannelRef.current
+          if (channel?.readyState === 'open') {
+            try {
+              channel.send(JSON.stringify({ type: 'text-share-ack', id: message.id } satisfies TransferMessage))
+            } catch {
+              // The received text remains available even if its acknowledgement cannot be sent.
+            }
+          }
+        }
+        return
+      }
 
       if (message.type === 'session-end') {
         // This is an explicit sender action, not a temporary picker/background
@@ -1748,6 +1910,18 @@ function App() {
         .step-instruction strong { display: block; margin: 0 0 .15rem; font-size: .9rem; }
         .step-instruction p { margin: 0; color: #64748b; font-size: .875rem; line-height: 1.5; }
         .success-actions-note { margin: .85rem 0 1rem; color: #64748b; font-size: .875rem; line-height: 1.5; }
+        .share-mode-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; padding: .35rem; margin: 1rem 0; border: 1px solid #e2e8f0; border-radius: 13px; background: #f8fafc; }
+        .share-mode-button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 44px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #64748b; font: inherit; font-weight: 650; cursor: pointer; }
+        .share-mode-button.active { border-color: #c7d2fe; background: #fff; color: #3730a3; box-shadow: 0 1px 3px rgba(15, 23, 42, .08); }
+        .text-compose-label { display: block; margin: 1rem 0 .45rem; color: #334155; font-weight: 650; text-align: left; }
+        .text-compose-area { display: block; width: 100%; min-height: 180px; resize: vertical; box-sizing: border-box; padding: .9rem 1rem; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; color: #0f172a; font: inherit; line-height: 1.55; outline: none; }
+        .text-compose-area:focus { border-color: #818cf8; box-shadow: 0 0 0 3px rgba(99, 102, 241, .12); }
+        .text-compose-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; margin: .45rem 0 1rem; color: #64748b; font-size: .78rem; }
+        .received-text-list { display: grid; gap: .8rem; margin: 1.2rem 0; text-align: left; }
+        .received-text-list h2 { margin: 0; font-size: 1.05rem; }
+        .received-text-card { padding: .9rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+        .received-text-content { max-height: 280px; overflow: auto; margin: 0 0 .8rem; padding: .8rem; border-radius: 8px; background: #f8fafc; color: #334155; font: .9rem/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
+        .copy-text-button { min-height: 40px; padding: .55rem .9rem; border: 1px solid #c7d2fe; border-radius: 9px; background: #eef2ff; color: #3730a3; font: inherit; font-weight: 650; cursor: pointer; }
         @media (max-width: 720px) {
           .how-it-works-grid { grid-template-columns: 1fr; gap: .75rem; }
           .how-it-works-card { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; column-gap: .9rem; padding: .8rem; }
@@ -1789,7 +1963,7 @@ function App() {
 
             <h1>Your files.<br /><span className="heading-accent">Your devices.</span></h1>
 
-            <p className="intro">Transfer files between your phone and computer. No accounts or complicated setup.</p>
+            <p className="intro">Share files, links and text between your phone and computer. No accounts or app installation.</p>
 
             <div className="action-grid">
 
@@ -1797,11 +1971,11 @@ function App() {
 
                 <span className="action-icon send-icon" aria-hidden="true">↑</span>
 
-                <span className="action-title">Send files</span>
+                <span className="action-title">Send files or text</span>
 
-                <span className="action-description">Choose files to share with another device.</span>
+                <span className="action-description">Share documents, links, notes or text with another device.</span>
 
-                <span className="action-link">Choose files →</span>
+                <span className="action-link">Start sharing →</span>
 
               </button>
 
@@ -1809,9 +1983,9 @@ function App() {
 
                 <span className="action-icon receive-icon" aria-hidden="true">↓</span>
 
-                <span className="action-title">Receive files</span>
+                <span className="action-title">Receive files or text</span>
 
-                <span className="action-description">Connect another device and receive files.</span>
+                <span className="action-description">Connect another device to receive files, links and text.</span>
 
                 <span className="action-link">Start receiving →</span>
 
@@ -1821,7 +1995,7 @@ function App() {
 
             <section className="how-it-works" aria-labelledby="how-it-works-title">
               <h2 className="how-it-works-heading" id="how-it-works-title">How NearShare works</h2>
-              <p className="how-it-works-intro">Three simple steps to move files between your devices.</p>
+              <p className="how-it-works-intro">Three simple steps to share files and text between your devices.</p>
               <div className="how-it-works-grid">
                 <article className="how-it-works-card">
                   <div className="how-it-works-art"><WorkflowIllustration kind="connect" /></div>
@@ -1833,13 +2007,13 @@ function App() {
                   <div className="how-it-works-art"><WorkflowIllustration kind="choose" /></div>
                   <div className="how-step-label"><span className="how-step-number">2</span> Next, choose</div>
                   <h3>Select your files</h3>
-                  <p>Pick documents, photos, videos, or other files from the device you want to send from.</p>
+                  <p>Choose files, or switch to Text to share a link, note, message or code snippet.</p>
                 </article>
                 <article className="how-it-works-card">
                   <div className="how-it-works-art"><WorkflowIllustration kind="transfer" /></div>
                   <div className="how-step-label"><span className="how-step-number">3</span> Finally, transfer</div>
                   <h3>Send and receive</h3>
-                  <p>Send your files. They transfer directly between the devices, and the receiving device downloads them.</p>
+                  <p>Files transfer directly between devices. Shared text appears on the receiving device ready to copy.</p>
                 </article>
               </div>
             </section>
@@ -1867,7 +2041,7 @@ function App() {
 
                 <div className="step-instruction">
                   <span className="step-instruction-icon">1</span>
-                  <div><strong>On your receiving device</strong><p>Open NearShare, choose <b>Receive files</b>, and keep the screen with the pairing code open. Enter that code here.</p></div>
+                  <div><strong>On your receiving device</strong><p>Open NearShare, choose <b>Receive files or text</b>, and keep the screen with the pairing code open. Enter that code here.</p></div>
                 </div>
 
                 <div className="pairing-form">
@@ -1883,7 +2057,6 @@ function App() {
                     value={enteredCode}
                     onChange={(event) => {
                       setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))
-                      setConnectionStatus('')
                       setError('')
                     }}
                   />
@@ -1906,16 +2079,26 @@ function App() {
 
             {senderStep === 'files' && (
               <>
-                <h1>Add files</h1>
-                <p className="intro">Your devices are connected. Choose the files you want to send.</p>
+                <h1>{shareMode === 'files' ? 'Add files' : 'Share text'}</h1>
+                <p className="intro">Your devices are connected. Choose whether to send files or a text message.</p>
                 <div className="step-instruction">
                   <span className="step-instruction-icon">2</span>
-                  <div><strong>Select what you want to share</strong><p>You can choose several files at once or add more files before sending. When your selection is ready, press <b>Send</b> and keep NearShare open until the transfer finishes.</p></div>
+                  <div><strong>Select what you want to share</strong><p>Send documents and media, or share a link, note, message or code snippet. Your content travels over the direct device connection.</p></div>
                 </div>
+
+                <div className="share-mode-toggle" role="tablist" aria-label="Choose what to share">
+                  <button type="button" role="tab" aria-selected={shareMode === 'files'} className={`share-mode-button ${shareMode === 'files' ? 'active' : ''}`} onClick={() => setShareMode('files')} disabled={isSending}>
+                    <span aria-hidden="true">▤</span> Files
+                  </button>
+                  <button type="button" role="tab" aria-selected={shareMode === 'text'} className={`share-mode-button ${shareMode === 'text' ? 'active' : ''}`} onClick={() => setShareMode('text')} disabled={isSending}>
+                    <span aria-hidden="true">T</span> Text
+                  </button>
+                </div>
+
                 {dataChannelReady ? (
                   <div className="peer-connected" role="status">
                     <strong>Direct connection ready</strong>
-                    <p>You can now send files to the receiving device.</p>
+                    <p>You can now send files or text to the receiving device.</p>
                   </div>
                 ) : connectionStatus === 'Reconnecting...' ? (
                   <div className="peer-connected" role="status">
@@ -1951,84 +2134,129 @@ function App() {
                   </div>
                 )}
 
-                <button className="file-picker" onClick={openFilePicker}>
-                  <span className="file-picker-icon" aria-hidden="true">+</span>
-                  <span className="file-picker-title">{files.length > 0 ? 'Add more files' : 'Select files from your device'}</span>
-                  <span className="file-picker-description">Choose documents, photos, videos, or other files</span>
-                </button>
-                <input ref={fileInputRef} type="file" multiple hidden onChange={handleFilesSelected} />
+                {shareMode === 'files' ? (
+                  <>
+                    <button className="file-picker" onClick={openFilePicker}>
+                      <span className="file-picker-icon" aria-hidden="true">+</span>
+                      <span className="file-picker-title">{files.length > 0 ? 'Add more files' : 'Select files from your device'}</span>
+                      <span className="file-picker-description">Choose documents, photos, videos, or other files</span>
+                    </button>
+                    <input ref={fileInputRef} type="file" multiple hidden onChange={handleFilesSelected} />
 
-                {files.length > 0 && (
-                  <div className="selected-files">
-                    <div className="selected-files-header">
-                      <h2>Selected files ({files.length})</h2>
-                      <span className="total-size">Total: {formatFileSize(totalSize)}</span>
-                    </div>
-                    {files.map((file, index) => (
-                      <div className="file-row" key={`${file.name}-${file.lastModified}-${index}`}>
-                        <span className="file-symbol" aria-hidden="true">▤</span>
-                        <span className="file-details">
-                          <span className="file-name">{file.name}</span>
-                          <span className="file-size">{formatFileSize(file.size)}</span>
-                        </span>
-                        <button className="remove-file-button" onClick={() => removeFile(index)} aria-label={`Remove ${file.name}`} title="Remove file">×</button>
+                    {files.length > 0 && (
+                      <div className="selected-files">
+                        <div className="selected-files-header">
+                          <h2>Selected files ({files.length})</h2>
+                          <span className="total-size">Total: {formatFileSize(totalSize)}</span>
+                        </div>
+                        {files.map((file, index) => (
+                          <div className="file-row" key={`${file.name}-${file.lastModified}-${index}`}>
+                            <span className="file-symbol" aria-hidden="true">▤</span>
+                            <span className="file-details">
+                              <span className="file-name">{file.name}</span>
+                              <span className="file-size">{formatFileSize(file.size)}</span>
+                            </span>
+                            <button className="remove-file-button" onClick={() => removeFile(index)} aria-label={`Remove ${file.name}`} title="Remove file">×</button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    )}
+
+                    {isSending && (
+                      <>
+                        <p className="pairing-status" role="status">Sending files... {transferProgress}%</p>
+                        <progress className="transfer-progress" max={100} value={transferProgress} />
+                      </>
+                    )}
+                    <button
+                      className="connect-button"
+                      onClick={() => void sendFiles()}
+                      disabled={files.length === 0 || isSending || !dataChannelReady}
+                    >
+                      {isSending ? 'Sending...' : `Send ${files.length} file${files.length === 1 ? '' : 's'}`}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <label className="text-compose-label" htmlFor="nearshare-text-to-send">Text to share</label>
+                    <textarea
+                      id="nearshare-text-to-send"
+                      className="text-compose-area"
+                      value={textToSend}
+                      onChange={(event) => setTextToSend(event.target.value)}
+                      placeholder="Paste a link, message, note or code snippet..."
+                      maxLength={100000}
+                      rows={8}
+                      spellCheck={false}
+                      disabled={isSending}
+                    />
+                    <div className="text-compose-footer">
+                      <span>{textToSend.length.toLocaleString()} / 100,000 characters</span>
+                      <span>Text stays in this transfer session.</span>
+                    </div>
+                    {isSending && (
+                      <p className="pairing-status" role="status">Waiting for the receiving device to confirm...</p>
+                    )}
+                    <button
+                      className="connect-button"
+                      onClick={() => void sendText()}
+                      disabled={!textToSend.trim() || isSending || !dataChannelReady}
+                    >
+                      {isSending ? 'Sending text...' : 'Send text'}
+                    </button>
+                  </>
                 )}
 
                 {error && <p className="pairing-error" role="alert">{error}</p>}
                 {!dataChannelReady && !error && (
                   <p className="pairing-error" role="alert">
-                    The direct connection is unavailable. Reconnect before sending files.
+                    The direct connection is unavailable. Reconnect before sending {shareMode === 'files' ? 'files' : 'text'}.
                   </p>
                 )}
-                {isSending && (
-                  <>
-                    <p className="pairing-status" role="status">Sending files... {transferProgress}%</p>
-                    <progress className="transfer-progress" max={100} value={transferProgress} />
-                  </>
-                )}
-                <button
-                  className="connect-button"
-                  onClick={() => void sendFiles()}
-                  disabled={files.length === 0 || isSending || !dataChannelReady}
-                >
-                  {isSending ? 'Sending...' : `Send ${files.length} file${files.length === 1 ? '' : 's'}`}
-                </button>
               </>
             )}
 
             {senderStep === 'success' && (
               <>
-                <h1>Files sent successfully!</h1>
-                <p className="intro">NearShare has finished sending the selected files.</p>
+                <h1>{senderContentType === 'text' ? 'Text sent successfully!' : 'Files sent successfully!'}</h1>
+                <p className="intro">{senderContentType === 'text' ? 'The receiving device confirmed your text.' : 'NearShare has finished sending the selected files.'}</p>
                 <div className="step-instruction">
                   <span className="step-instruction-icon">3</span>
-                  <div><strong>What would you like to do next?</strong><p><b>Send more files</b> keeps this connection open so you can select another batch. <b>Disconnect</b> ends the session and returns you to the home page.</p></div>
+                  <div><strong>What would you like to do next?</strong><p><b>Send more</b> keeps this connection open so you can share another file or text. <b>Disconnect</b> ends the session on both devices.</p></div>
                 </div>
                 {!dataChannelReady && error && (
                   <p className="pairing-error" role="alert">{error}</p>
                 )}
                 <div className="peer-connected" role="status">
                   <strong>Transfer complete</strong>
-                  <p>{sentFiles.length} file{sentFiles.length === 1 ? '' : 's'} sent · {formatFileSize(sentFiles.reduce((total, file) => total + file.size, 0))} total</p>
+                  {senderContentType === 'text' ? (
+                    <p>Text delivered and confirmed by the receiving device.</p>
+                  ) : (
+                    <p>{sentFiles.length} file{sentFiles.length === 1 ? '' : 's'} sent · {formatFileSize(sentFiles.reduce((total, file) => total + file.size, 0))} total</p>
+                  )}
                 </div>
-                <div className="selected-files">
-                  <div className="selected-files-header">
-                    <h2>Sent files ({sentFiles.length})</h2>
+                {senderContentType === 'text' ? (
+                  <div className="selected-files">
+                    <div className="selected-files-header"><h2>Sent text</h2></div>
+                    <pre className="received-text-content">{sentText}</pre>
                   </div>
-                  {sentFiles.map((file, index) => (
-                    <div className="file-row" key={`${file.name}-${index}`}>
-                      <span className="file-symbol" aria-hidden="true">✓</span>
-                      <span className="file-details">
-                        <span className="file-name">{file.name}</span>
-                        <span className="file-size">{formatFileSize(file.size)}</span>
-                      </span>
+                ) : (
+                  <div className="selected-files">
+                    <div className="selected-files-header">
+                      <h2>Sent files ({sentFiles.length})</h2>
                     </div>
-                  ))}
-                </div>
-                <button className="connect-button" onClick={sendMoreFiles}>Send more files</button>
+                    {sentFiles.map((file, index) => (
+                      <div className="file-row" key={`${file.name}-${index}`}>
+                        <span className="file-symbol" aria-hidden="true">✓</span>
+                        <span className="file-details">
+                          <span className="file-name">{file.name}</span>
+                          <span className="file-size">{formatFileSize(file.size)}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button className="connect-button" onClick={sendMoreFiles}>Send more</button>
                 <button className="connect-button" onClick={() => openScreen('home')}>Disconnect</button>
               </>
             )}
@@ -2077,7 +2305,7 @@ function App() {
 
                 <strong>{dataChannelReady ? 'Direct connection ready!' : 'Device paired!'}</strong>
 
-                <p>{dataChannelReady ? 'You can now receive files directly from the other device.' : 'Negotiating a direct connection...'}</p>
+                <p>{dataChannelReady ? 'You can now receive files or text from the other device.' : 'Negotiating a direct connection...'}</p>
 
               </div>
 
@@ -2092,7 +2320,7 @@ function App() {
             {peerJoined && dataChannelReady && (
               <div className="step-instruction">
                 <span className="step-instruction-icon">2</span>
-                <div><strong>Ready to receive</strong><p>Keep this page open. When the other device sends files, your browser will download them. Check your device's Downloads folder if you don't see them immediately.</p></div>
+                <div><strong>Ready to receive</strong><p>Keep this page open. Files sent by the other device will download in your browser. Shared text will appear below, where you can copy it.</p></div>
               </div>
             )}
 
@@ -2106,6 +2334,20 @@ function App() {
 
               </div>
 
+            )}
+
+            {receivedTexts.length > 0 && (
+              <div className="received-text-list">
+                <h2>Received text ({receivedTexts.length})</h2>
+                {receivedTexts.map((item) => (
+                  <article className="received-text-card" key={item.id}>
+                    <pre className="received-text-content">{item.text}</pre>
+                    <button className="copy-text-button" onClick={() => void copyReceivedText(item.text, item.id)}>
+                      {copiedTextId === item.id ? 'Copied!' : 'Copy text'}
+                    </button>
+                  </article>
+                ))}
+              </div>
             )}
 
             <button className="connect-button" onClick={() => openScreen('home')}>Disconnect</button>
