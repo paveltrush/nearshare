@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
-
+import { track } from './analytics'
 
 
 type Screen = 'home' | 'send' | 'receive'
@@ -353,6 +353,11 @@ function App() {
         const sharedFiles = Array.isArray(payload.files) ? payload.files : []
         const sharedText = typeof payload.text === 'string' ? payload.text : ''
         if (sharedFiles.length === 0 && !sharedText.trim()) return
+        track('pwa_share_received', {
+          files_count: sharedFiles.length,
+          includes_text: Boolean(sharedText.trim()),
+          source: 'pwa_share_target',
+        })
 
         if (sharedFiles.length > 0) {
           setFiles((currentFiles) => {
@@ -712,7 +717,9 @@ function App() {
 
 
     channel.onopen = () => {
-
+      track('device_connected', {
+        role: screenRef.current,
+      })
       clearChannelErrorTimer()
       setDataChannelReady(true)
 
@@ -863,7 +870,9 @@ function App() {
 
 
   async function handleServerMessage(rawMessage: string) {
-
+    track('pairing_succeeded', {
+      role: 'sender',
+    })
     let message: ServerMessage
 
     try {
@@ -912,6 +921,9 @@ function App() {
 
 
       case 'peer-joined':
+        track('pairing_succeeded', {
+          role: 'receiver',
+        })
 
         setPeerJoined(true)
         setCodeExpiresAt(null)
@@ -1145,6 +1157,9 @@ function App() {
 
 
   function connectToCode() {
+    track('pairing_code_submitted', {
+      role: 'sender',
+    })
     const normalizedCode = enteredCode.trim()
 
     if (!/^\d{6}$/.test(normalizedCode)) {
@@ -1333,6 +1348,9 @@ function App() {
     // When the sender explicitly leaves, notify the receiver over the already
     // established WebRTC DataChannel. Unexpected socket/page interruptions do
     // not send this control message, so the receiver can keep its recovery flow.
+    track('device_disconnected', {
+      role: screenRef.current,
+    })
     const activeChannel = dataChannelRef.current
     if (screenRef.current === 'send' && activeChannel?.readyState === 'open') {
       try {
@@ -1415,6 +1433,15 @@ function App() {
 
   function handleFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = Array.from(event.target.files ?? [])
+    if (selectedFiles.length > 0) {
+      track('file_selected', {
+        files_count: selectedFiles.length,
+        total_bytes: selectedFiles.reduce(
+          (total, file) => total + file.size,
+          0,
+        ),
+      })
+    }
     setFiles((currentFiles) => {
       const newFiles = selectedFiles.filter(
         (newFile) =>
@@ -1471,7 +1498,14 @@ function App() {
 
     setScreen(nextScreen)
 
-    if (nextScreen === 'send') setSenderStep('connect')
+    if (nextScreen === 'send') {
+      setSenderStep('connect')
+      track('send_started')
+    }
+
+    if (nextScreen === 'receive') {
+      track('receive_started')
+    }
 
     if (fileInputRef.current) fileInputRef.current.value = ''
 
@@ -1506,7 +1540,6 @@ function App() {
 
 
   async function sendFiles() {
-
     const channel = dataChannelRef.current
 
     if (!channel || channel.readyState !== 'open') {
@@ -1532,6 +1565,12 @@ function App() {
 
 
     const totalBytes = files.reduce((total, file) => total + file.size, 0)
+
+    track('transfer_started', {
+      type: 'files',
+      files_count: files.length,
+      total_bytes: totalBytes,
+    })
 
     let sentBytes = 0
 
@@ -1585,6 +1624,10 @@ function App() {
 
       clearSenderRecovery()
       void clearPersistedFiles()
+      track('file_transfer_completed', {
+        files_count: files.length,
+        total_bytes: totalBytes,
+      })
       setSenderStep('success')
 
     } catch (err) {
@@ -1592,6 +1635,9 @@ function App() {
       setError(getErrorMessage(err, 'File transfer failed.'))
 
       setTransferStatus('Transfer failed.')
+      track('transfer_failed', {
+        type: 'files',
+      })
 
     } finally {
 
@@ -1608,6 +1654,10 @@ function App() {
   async function sendText() {
     const channel = dataChannelRef.current
     const text = textToSend
+
+    track('text_share_started', {
+      text_length: text.length,
+    })
 
     if (!channel || channel.readyState !== 'open') {
       setError('Wait until the direct connection is ready before sending text.')
@@ -1652,7 +1702,14 @@ function App() {
       setTransferStatus('Text delivered to the receiving device.')
       clearSenderRecovery()
       setSenderStep('success')
+      track('text_transfer_completed', {
+        text_length: text.length,
+      })
     } catch (err) {
+      track('transfer_failed', {
+        type: 'text',
+      })
+
       if (!intentionalDisconnectRef.current && screenRef.current === 'send') {
         setError(getErrorMessage(err, 'Text transfer failed.'))
         setTransferStatus('Text transfer failed.')

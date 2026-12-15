@@ -1,41 +1,60 @@
 
-import posthog from 'posthog-js';
+import posthog from 'posthog-js'
 
-const apiKey = import.meta.env.VITE_POSTHOG_KEY;
+const apiKey = import.meta.env.VITE_POSTHOG_KEY
+
+console.log('PostHog API key exists:', Boolean(apiKey))
+console.log('PostHog host:', import.meta.env.VITE_POSTHOG_HOST)
 
 if (apiKey) {
   posthog.init(apiKey, {
-    api_host: import.meta.env.VITE_POSTHOG_HOST,
+    api_host: import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com',
     capture_pageview: true,
-
-    // Start with explicit event tracking.
-    // Avoid automatically capturing form values or user interactions.
     autocapture: false,
-
-    // Enable only after reviewing privacy and consent requirements.
     disable_session_recording: true,
-  });
+    persistence: 'localStorage',
+  })
 }
 
 export type AnalyticsEvent =
   | 'send_started'
   | 'receive_started'
+  | 'pwa_share_received'
   | 'pairing_code_submitted'
+  | 'pairing_succeeded'
+  | 'pairing_failed'
   | 'device_connected'
+  | 'device_disconnected'
   | 'file_selected'
   | 'text_share_started'
   | 'transfer_started'
-  | 'transfer_completed'
+  | 'file_transfer_completed'
+  | 'text_transfer_completed'
   | 'transfer_failed'
-  | 'device_disconnected';
+
+type AnalyticsProperties = Record<
+  string,
+  string | number | boolean | null
+>
 
 export function track(
   event: AnalyticsEvent,
-  properties?: Record<string, string | number | boolean | null>
+  properties?: AnalyticsProperties,
 ) {
-  if (!apiKey) return;
+  if (!apiKey) return
 
-  posthog.capture(event, properties);
+  posthog.capture(event, {
+    ...properties,
+    app: 'nearshare',
+  })
 }
 
-export default posthog;
+export function identifyAnonymousUser() {
+  if (!apiKey) return
+
+  // PostHog creates an anonymous identifier automatically.
+  // NearShare does not require user accounts.
+  posthog.startSessionRecording?.()
+}
+
+export default posthog
