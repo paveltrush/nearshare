@@ -15,6 +15,7 @@ type ClientMessage =
   | { type: 'webrtc-ice-candidate'; candidate: unknown }
 
 type Session = {
+  id: string
   code: string
   receiver: WebSocket
   sender?: WebSocket
@@ -176,6 +177,7 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
     const code = createUniquePairingCode()
 
     const session: Session = {
+      id: randomUUID(),
       code,
       receiver: socket,
       expiresAt: Date.now() + PAIRING_TTL_MS,
@@ -186,6 +188,7 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
     clientRoles.set(socket, 'receiver')
 
     sendJson(socket, {
+      sessionId: session.id,
       type: 'session-created',
       code,
       expiresInSeconds: PAIRING_TTL_MS / 1000,
@@ -240,18 +243,20 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
 
     sendJson(socket, {
       type: 'session-joined',
+      sessionId: session.id,
       message: 'Successfully joined the session.',
     })
 
     sendJson(session.receiver, {
       type: 'peer-joined',
+      sessionId: session.id,
       message: 'Another device has joined.',
     })
 
     return
   }
 
-    if (message.type === 'webrtc-offer') {
+  if (message.type === 'webrtc-offer') {
     if (!message.offer || typeof message.offer !== 'object') {
       sendJson(socket, {
         type: 'error',

@@ -14,23 +14,15 @@ type PendingTextAck = { resolve: () => void; reject: (error: Error) => void; tim
 
 
 type ServerMessage = {
-
   type: string
-
   code?: string
-
+  sessionId?: string
   message?: string
-
   reason?: string
-
   expiresInSeconds?: number
-
   offer?: RTCSessionDescriptionInit
-
   answer?: RTCSessionDescriptionInit
-
   candidate?: RTCIceCandidateInit
-
 }
 
 
@@ -323,6 +315,7 @@ function App() {
 
   const transferBusyRef = useRef(false)
   const activeSenderCodeRef = useRef(initialRecovery?.code ?? '')
+  const pairingSessionIdRef = useRef<string | null>(null)
   const sessionActiveRef = useRef(Boolean(initialRecovery))
   const intentionalDisconnectRef = useRef(false)
   const recoveryAttemptRef = useRef(false)
@@ -719,6 +712,7 @@ function App() {
     channel.onopen = () => {
       track('device_connected', {
         role: screenRef.current,
+        pairing_session_id: pairingSessionIdRef.current,
       })
       clearChannelErrorTimer()
       setDataChannelReady(true)
@@ -870,9 +864,6 @@ function App() {
 
 
   async function handleServerMessage(rawMessage: string) {
-    track('pairing_succeeded', {
-      role: 'sender',
-    })
     let message: ServerMessage
 
     try {
@@ -892,6 +883,7 @@ function App() {
     switch (message.type) {
 
       case 'session-created': {
+        pairingSessionIdRef.current = message.sessionId ?? null
 
         setPairingCode(message.code ?? '')
         const validitySeconds = Math.max(0, message.expiresInSeconds ?? 300)
@@ -900,43 +892,50 @@ function App() {
         setCodeSecondsLeft(validitySeconds)
 
         setPairingStatus('Share this code with the sending device.')
-
         setConnectionStatus('Waiting for device')
 
         break
       }
 
 
-      case 'session-joined':
+      case 'session-joined': {
+        pairingSessionIdRef.current = message.sessionId ?? null
+
+        track('pairing_succeeded', {
+          role: 'sender',
+          pairing_session_id: pairingSessionIdRef.current,
+        })
 
         sessionActiveRef.current = true
         recoveryAttemptRef.current = false
         clearSenderRecovery()
         setPairingStatus('Joined the session. Waiting for direct connection...')
-
         setConnectionStatus('Paired; connecting directly...')
 
         break
+      }
 
 
 
-      case 'peer-joined':
+      case 'peer-joined': {
+        pairingSessionIdRef.current = message.sessionId ?? null
+
         track('pairing_succeeded', {
           role: 'receiver',
+          pairing_session_id: pairingSessionIdRef.current,
         })
 
         setPeerJoined(true)
         setCodeExpiresAt(null)
         setCodeSecondsLeft(0)
 
-        setPairingStatus('Another device has joined. Establishing direct connection...')
-
+        setPairingStatus('Another device has joined. Establishing a direct connection...')
         setConnectionStatus('Paired; connecting directly...')
 
         await createOffer()
 
         break
-
+      }
 
 
       case 'webrtc-offer': {
@@ -1350,6 +1349,7 @@ function App() {
     // not send this control message, so the receiver can keep its recovery flow.
     track('device_disconnected', {
       role: screenRef.current,
+      pairing_session_id: pairingSessionIdRef.current,
     })
     const activeChannel = dataChannelRef.current
     if (screenRef.current === 'send' && activeChannel?.readyState === 'open') {
@@ -1616,6 +1616,11 @@ function App() {
 
       setTransferProgress(100)
 
+      track('file_transfer_completed', {
+        files_count: files.length,
+        total_bytes: totalBytes,
+      })
+
       setSentFiles(files.map((file) => ({ name: file.name, size: file.size })))
       setSentText('')
       setSenderContentType('files')
@@ -1624,10 +1629,6 @@ function App() {
 
       clearSenderRecovery()
       void clearPersistedFiles()
-      track('file_transfer_completed', {
-        files_count: files.length,
-        total_bytes: totalBytes,
-      })
       setSenderStep('success')
 
     } catch (err) {
