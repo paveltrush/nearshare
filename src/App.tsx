@@ -294,8 +294,6 @@ function App() {
   const [senderTemporarilyDisconnected, setSenderTemporarilyDisconnected] =
     useState(false)
 
-  const [receiverSessionActive, setReceiverSessionActive] = useState(false)
-
   const [transferStatus, setTransferStatus] = useState('')
 
   const [transferProgress, setTransferProgress] = useState(0)
@@ -907,7 +905,6 @@ function App() {
     switch (message.type) {
 
       case 'session-created': {
-        setReceiverSessionActive(true)
         pairingSessionIdRef.current = message.sessionId ?? null
 
         setPairingCode(message.code ?? '')
@@ -1117,7 +1114,6 @@ function App() {
       case 'session-ended':
 
         if (screen === 'receive') {
-          setReceiverSessionActive(false)
           setSenderTemporarilyDisconnected(false)
           setError('')
         }
