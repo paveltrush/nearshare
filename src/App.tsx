@@ -291,6 +291,11 @@ function App() {
 
   const [dataChannelReady, setDataChannelReady] = useState(false)
 
+  const [senderTemporarilyDisconnected, setSenderTemporarilyDisconnected] =
+    useState(false)
+
+  const [receiverSessionActive, setReceiverSessionActive] = useState(false)
+
   const [transferStatus, setTransferStatus] = useState('')
 
   const [transferProgress, setTransferProgress] = useState(0)
@@ -304,6 +309,8 @@ function App() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const socketRef = useRef<WebSocket | null>(null)
+
+  const filePickerOpenRef = useRef(false)
 
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null)
 
@@ -329,6 +336,23 @@ function App() {
   const senderStepRef = useRef(senderStep)
   screenRef.current = screen
   senderStepRef.current = senderStep
+
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      if (!filePickerOpenRef.current) return
+
+      // Allow the browser to finish returning from the native picker.
+      window.setTimeout(() => {
+        markFilePickerClosed()
+      }, 300)
+    }
+
+    window.addEventListener('focus', handleWindowFocus)
+
+    return () => {
+      window.removeEventListener('focus', handleWindowFocus)
+    }
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -883,6 +907,7 @@ function App() {
     switch (message.type) {
 
       case 'session-created': {
+        setReceiverSessionActive(true)
         pairingSessionIdRef.current = message.sessionId ?? null
 
         setPairingCode(message.code ?? '')
@@ -925,9 +950,12 @@ function App() {
           pairing_session_id: pairingSessionIdRef.current,
         })
 
+        setSenderTemporarilyDisconnected(false)
+
         setPeerJoined(true)
         setCodeExpiresAt(null)
         setCodeSecondsLeft(0)
+        setError('')
 
         setPairingStatus('Another device has joined. Establishing a direct connection...')
         setConnectionStatus('Paired; connecting directly...')
@@ -1050,7 +1078,15 @@ function App() {
 
       }
 
-
+      case 'sender-temporarily-disconnected':
+        if (screen === 'receive') {
+          setSenderTemporarilyDisconnected(true)
+          setPeerJoined(false)
+          setError('')
+          setConnectionStatus('Ready to receive')
+          closePeerConnection()
+        }
+        break
 
       case 'peer-disconnected':
 
@@ -1080,7 +1116,12 @@ function App() {
 
       case 'session-ended':
 
-        if (screen === 'receive') setError('')
+        if (screen === 'receive') {
+          setReceiverSessionActive(false)
+          setSenderTemporarilyDisconnected(false)
+          setError('')
+        }
+
         clearSenderRecovery()
         sessionActiveRef.current = false
         activeSenderCodeRef.current = ''
@@ -1432,6 +1473,8 @@ function App() {
 
 
   function handleFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    markFilePickerClosed()
+
     const selectedFiles = Array.from(event.target.files ?? [])
     if (selectedFiles.length > 0) {
       track('file_selected', {
@@ -1481,9 +1524,30 @@ function App() {
     ) {
       // Save before launching Android's native picker, in case the browser reloads.
       saveSenderRecovery(code, 'files', true)
+
+      // Tell the server that the native file picker is opening.
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({
+          type: 'file-picker-opened',
+        }))
+
+        filePickerOpenRef.current = true
+      }
     }
 
     fileInputRef.current?.click()
+  }
+
+  function markFilePickerClosed() {
+    if (!filePickerOpenRef.current) return
+
+    filePickerOpenRef.current = false
+
+    if (socketRef.current?.readyState === WebSocket.OPEN) {
+      socketRef.current.send(JSON.stringify({
+        type: 'file-picker-closed',
+      }))
+    }
   }
 
 
@@ -2446,16 +2510,24 @@ function App() {
 
             <div className="waiting-indicator"><span className="status-dot" />{pairingStatus || 'Connecting to signaling server...'}</div>
 
-            {peerJoined && (
-
+            {(peerJoined || senderTemporarilyDisconnected) && (
               <div className="peer-connected" role="status">
+                <strong>
+                  {senderTemporarilyDisconnected
+                    ? 'Direct connection ready!'
+                    : dataChannelReady
+                      ? 'Direct connection ready!'
+                      : 'Device paired!'}
+                </strong>
 
-                <strong>{dataChannelReady ? 'Direct connection ready!' : 'Device paired!'}</strong>
-
-                <p>{dataChannelReady ? 'You can now receive files or text from the other device.' : 'Negotiating a direct connection...'}</p>
-
+                <p>
+                  {senderTemporarilyDisconnected
+                    ? 'You can now receive files or text from the other device.'
+                    : dataChannelReady
+                      ? 'You can now receive files or text from the other device.'
+                      : 'Negotiating a direct connection...'}
+                </p>
               </div>
-
             )}
 
             {error && <p className="pairing-error" role="alert">{error}</p>}
@@ -2464,7 +2536,7 @@ function App() {
 
             {(transferStatus || transferProgress > 0) && <progress className="transfer-progress" max={100} value={transferProgress} />}
 
-            {peerJoined && dataChannelReady && (
+            {((peerJoined && dataChannelReady) || senderTemporarilyDisconnected) && (
               <div className="step-instruction">
                 <span className="step-instruction-icon">2</span>
                 <div><strong>Ready to receive</strong><p>Keep this page open. Files sent by the other device will download in your browser. Shared text will appear below, where you can copy it.</p></div>

@@ -1,15 +1,19 @@
+
 import { createServer } from 'node:http'
 import { randomInt, randomUUID } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 
 const PORT = Number(process.env.PORT ?? 3001)
 const PAIRING_TTL_MS = 5 * 60 * 1000
+const FILE_PICKER_RECOVERY_WINDOW_MS = 2 * 60 * 1000
 
 type PeerRole = 'sender' | 'receiver'
 
 type ClientMessage =
   | { type: 'create-session' }
   | { type: 'join-session'; code: string }
+  | { type: 'file-picker-opened' }
+  | { type: 'file-picker-closed' }
   | { type: 'webrtc-offer'; offer: unknown }
   | { type: 'webrtc-answer'; answer: unknown }
   | { type: 'webrtc-ice-candidate'; candidate: unknown }
@@ -20,6 +24,7 @@ type Session = {
   receiver: WebSocket
   sender?: WebSocket
   expiresAt: number
+  filePickerOpenedAt?: number
 }
 
 const server = createServer()
@@ -127,20 +132,39 @@ function handleDisconnect(socket: WebSocket) {
     return
   }
 
+  // Receiver disconnects: end the entire session.
   if (session.receiver === socket) {
     removeSession(code, 'The receiving device disconnected.')
     return
   }
 
+  // Sender disconnects: preserve the session so the same
+  // pairing code can be used to reconnect.
   if (session.sender === socket) {
     session.sender = undefined
 
     clientSessions.delete(socket)
     clientRoles.delete(socket)
 
-    sendJson(session.receiver, {
-      type: 'peer-disconnected',
-    })
+    const pickerOpenedAt = session.filePickerOpenedAt
+
+    const disconnectedDuringFilePicker =
+      typeof pickerOpenedAt === 'number' &&
+      Date.now() - pickerOpenedAt <= FILE_PICKER_RECOVERY_WINDOW_MS
+
+    // Clear the marker so a later unrelated disconnect
+    // is not incorrectly classified as a file-picker interruption.
+    session.filePickerOpenedAt = undefined
+
+    if (disconnectedDuringFilePicker) {
+      sendJson(session.receiver, {
+        type: 'sender-temporarily-disconnected',
+      })
+    } else {
+      sendJson(session.receiver, {
+        type: 'peer-disconnected',
+      })
+    }
   }
 }
 
@@ -165,6 +189,7 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
     return
   }
 
+  // Create a new receiving session.
   if (message.type === 'create-session') {
     if (clientSessions.has(socket)) {
       sendJson(socket, {
@@ -197,6 +222,7 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
     return
   }
 
+  // Sender joins or reconnects using the same pairing code.
   if (message.type === 'join-session') {
     if (clientSessions.has(socket)) {
       sendJson(socket, {
@@ -206,7 +232,10 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
       return
     }
 
-    if (typeof message.code !== 'string' || !/^\d{6}$/.test(message.code)) {
+    if (
+      typeof message.code !== 'string' ||
+      !/^\d{6}$/.test(message.code)
+    ) {
       sendJson(socket, {
         type: 'error',
         message: 'Enter a valid six-digit pairing code.',
@@ -238,6 +267,9 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
 
     session.sender = socket
 
+    // A successful reconnection ends the file-picker interruption state.
+    session.filePickerOpenedAt = undefined
+
     clientSessions.set(socket, message.code)
     clientRoles.set(socket, 'sender')
 
@@ -252,6 +284,39 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
       sessionId: session.id,
       message: 'Another device has joined.',
     })
+
+    return
+  }
+
+  // Sender tells the server that the native file picker is opening.
+  if (message.type === 'file-picker-opened') {
+    const code = clientSessions.get(socket)
+    const session = code ? sessions.get(code) : undefined
+
+    if (
+      !session ||
+      session.sender !== socket ||
+      clientRoles.get(socket) !== 'sender'
+    ) {
+      sendJson(socket, {
+        type: 'error',
+        message: 'You are not the sender in an active session.',
+      })
+      return
+    }
+
+    session.filePickerOpenedAt = Date.now()
+    return
+  }
+
+  // Sender tells the server that file selection has completed.
+  if (message.type === 'file-picker-closed') {
+    const code = clientSessions.get(socket)
+    const session = code ? sessions.get(code) : undefined
+
+    if (session && session.sender === socket) {
+      session.filePickerOpenedAt = undefined
+    }
 
     return
   }
