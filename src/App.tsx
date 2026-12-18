@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
 import { track } from './analytics/posthog'
+import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 
 
 type Screen = 'home' | 'send' | 'receive'
@@ -1676,11 +1677,6 @@ function App() {
 
       setTransferProgress(100)
 
-      track('file_transfer_completed', {
-        files_count: files.length,
-        total_bytes: totalBytes,
-      })
-
       setSentFiles(files.map((file) => ({ name: file.name, size: file.size })))
       setSentText('')
       setSenderContentType('files')
@@ -1690,6 +1686,13 @@ function App() {
       clearSenderRecovery()
       void clearPersistedFiles()
       setSenderStep('success')
+
+      track('file_transfer_completed', {
+        files_count: files.length,
+        total_bytes: totalBytes,
+      })
+
+      trackFileConversion()
 
     } catch (err) {
 
@@ -1766,6 +1769,7 @@ function App() {
       track('text_transfer_completed', {
         text_length: text.length,
       })
+      trackTextConversion()
     } catch (err) {
       track('transfer_failed', {
         type: 'text',
