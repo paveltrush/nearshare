@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
-import { track } from './analytics'
+import { track } from './analytics/posthog'
 
 
 type Screen = 'home' | 'send' | 'receive'
