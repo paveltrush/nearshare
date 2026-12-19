@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
 import { track } from './analytics/posthog'
+import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 
 
@@ -337,6 +338,30 @@ function App() {
   senderStepRef.current = senderStep
 
   useEffect(() => {
+    const handleError = (event: ErrorEvent) => {
+      posthog.captureException(event, {
+        source: 'application',
+        screen: screenRef.current,
+      })
+    }
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      posthog.captureException(event, {
+        source: 'application',
+        screen: screenRef.current,
+      })
+    }
+
+    window.addEventListener('error', handleError)
+    window.addEventListener('unhandledrejection', handleUnhandledRejection)
+
+    return () => {
+      window.removeEventListener('error', handleError)
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection)
+    }
+  }, [])
+
+  useEffect(() => {
     const handleWindowFocus = () => {
       if (!filePickerOpenRef.current) return
 
@@ -606,6 +631,11 @@ function App() {
 
     socket.onerror = () => {
 
+      posthog.captureException('Could not connect to the signaling server', {
+        source: 'webrtc',
+        action: 'connection_establishment',
+      })
+
       setError('Could not connect to the signaling server.')
 
       setConnectionStatus('Connection failed')
@@ -832,6 +862,12 @@ function App() {
 
       if (pc.connectionState === 'failed') {
 
+        posthog.captureException('Could not establish a direct connection. This network may require a TURN relay.', {
+          source: 'webrtc',
+          action: 'connection_establishment',
+          error_code: 'WEBRTC_CONNECTION_FAILED',
+        })
+
         setError('Could not establish a direct connection. This network may require a TURN relay.')
 
         setConnectionStatus('Direct connection failed')
@@ -877,6 +913,12 @@ function App() {
       setPairingStatus('Paired. Establishing direct connection...')
 
     } catch (err) {
+
+      posthog.captureException(getErrorMessage(err, 'Could not start the direct connection.'), {
+        source: 'webrtc',
+        action: 'connection_establishment',
+        error_code: 'WEBRTC_CONNECTION_FAILED'
+      })
 
       setError(getErrorMessage(err, 'Could not start the direct connection.'))
 
@@ -1000,6 +1042,11 @@ function App() {
 
         } catch (err) {
 
+          posthog.captureException(getErrorMessage(err, 'Could not answer the connection offer.'), {
+            source: 'webrtc',
+            action: 'connection_establishment',
+          })
+
           setError(getErrorMessage(err, 'Could not answer the connection offer.'))
 
         }
@@ -1038,6 +1085,12 @@ function App() {
 
         } catch (err) {
 
+          posthog.captureException(getErrorMessage(err, 'Could not apply the connection answer.'), {
+            source: 'webrtc',
+            action: 'connection_establishment',
+            error_code: 'WEBRTC_CONNECTION_FAILED',
+          })
+
           setError(getErrorMessage(err, 'Could not apply the connection answer.'))
 
         }
@@ -1065,6 +1118,13 @@ function App() {
             await pc.addIceCandidate(message.candidate)
 
           } catch (err) {
+            posthog.captureException(getErrorMessage(err, 'Could not add a network candidate.'), {
+              source: 'webrtc',
+              action: 'connection_establishment',
+              screen: screenRef.current,
+              error_code: 'WEBRTC_CONNECTION_FAILED',
+              message: getErrorMessage(err, 'Could not add a network candidate.'),
+            })
 
             setError(getErrorMessage(err, 'Could not add a network candidate.'))
 
@@ -1699,8 +1759,12 @@ function App() {
       setError(getErrorMessage(err, 'File transfer failed.'))
 
       setTransferStatus('Transfer failed.')
-      track('transfer_failed', {
-        type: 'files',
+
+      posthog.captureException(getErrorMessage(err, 'File transfer failed.'), {
+        source: 'webrtc',
+        action: 'file_transfer',
+        screen: screenRef.current,
+        message: getErrorMessage(err, 'File transfer failed.')
       })
 
     } finally {
@@ -1753,6 +1817,13 @@ function App() {
         try {
           channel.send(JSON.stringify({ type: 'text-share', id: messageId, text } satisfies TransferMessage))
         } catch (err) {
+          posthog.captureException(getErrorMessage(err, 'Could not send the text.'), {
+            source: 'webrtc',
+            action: 'text_transfer',
+            screen: screenRef.current,
+            error_code: 'TEXT_TRANSFER_FAILED',
+            message: getErrorMessage(err, 'Could not send the text.'),
+          })
           window.clearTimeout(timeoutId)
           pendingTextAcksRef.current.delete(messageId)
           reject(err instanceof Error ? err : new Error('Could not send the text.'))
@@ -1771,8 +1842,13 @@ function App() {
       })
       trackTextConversion()
     } catch (err) {
-      track('transfer_failed', {
-        type: 'text',
+
+      posthog.captureException(err instanceof Error ? err : new Error(getErrorMessage(err, 'Text transfer failed.')), {
+        source: 'webrtc',
+        action: 'text_transfer',
+        screen: screenRef.current,
+        error_code: 'TEXT_TRANSFER_FAILED',
+        message: getErrorMessage(err, 'Text transfer failed.'),
       })
 
       if (!intentionalDisconnectRef.current && screenRef.current === 'send') {

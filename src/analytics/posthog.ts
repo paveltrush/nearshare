@@ -7,14 +7,20 @@ console.log('PostHog API key exists:', Boolean(apiKey))
 console.log('PostHog host:', import.meta.env.VITE_POSTHOG_HOST)
 
 if (apiKey) {
-  posthog.init(apiKey, {
-    api_host: import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com',
-    capture_pageview: true,
-    autocapture: false,
-    disable_session_recording: true,
-    persistence: 'localStorage',
-  })
-}
+    posthog.init(apiKey, {
+      api_host: import.meta.env.VITE_POSTHOG_HOST || 'https://us.i.posthog.com',
+      capture_pageview: true,
+      autocapture: false,
+      disable_session_recording: true,
+      persistence: 'localStorage',
+
+      capture_exceptions: {
+        capture_unhandled_errors: true,
+        capture_unhandled_rejections: true,
+        capture_console_errors: false,
+      },
+    })
+  }
 
 export type AnalyticsEvent =
   | 'send_started'
@@ -37,6 +43,22 @@ type AnalyticsProperties = Record<
   string | number | boolean | null
 >
 
+export type ErrorContext = {
+  source:
+  | 'websocket'
+  | 'webrtc'
+  | 'file_transfer'
+  | 'text_transfer'
+  | 'storage'
+  | 'pwa'
+  | 'application'
+  action?: string
+  screen?: string
+  error_code?: string
+  message?: string
+}
+
+
 export function track(
   event: AnalyticsEvent,
   properties?: AnalyticsProperties,
@@ -46,6 +68,28 @@ export function track(
   posthog.capture(event, {
     ...properties,
     app: 'nearshare',
+  })
+}
+
+
+export function trackError(
+  error: unknown,
+  context: ErrorContext,
+) {
+  if (!apiKey) return
+
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Unknown error'
+
+  posthog.capture('app_error', {
+    app: 'nearshare',
+    ...context,
+    error_name: error instanceof Error ? error.name : 'UnknownError',
+    error_message: message.slice(0, 300),
   })
 }
 
