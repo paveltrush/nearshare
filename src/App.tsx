@@ -4,6 +4,7 @@ import './App.css'
 import { track } from './analytics/posthog'
 import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
+import ExitSurvey from './survey/ExitSurvey'
 
 
 type Screen = 'home' | 'send' | 'receive'
@@ -2656,7 +2657,7 @@ function App() {
 
 
       <footer className="footer"><span>NearShare</span><span>Simple file sharing between devices</span></footer>
-
+      <ExitSurvey />
     </div>
 
   )
