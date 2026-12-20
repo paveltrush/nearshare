@@ -98,7 +98,7 @@ const SIGNALING_URL = import.meta.env.DEV
   ? `ws://${window.location.hostname}:3001`
   : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
 
-const CHUNK_SIZE = 10 * 64 * 1024
+const CHUNK_SIZE = 64 * 1024
 const CHUNKS_PER_ACK = 8
 
 const RTC_CONFIG: RTCConfiguration = {
