@@ -1932,7 +1932,7 @@ function App() {
         pendingTransferAcksRef.current.delete(key)
         reject(new Error(
           expectedType === 'file-ready'
-            ? 'The receiving device did not choose a save location in time.'
+            ? 'The receiving device did not prepare temporary storage in time.'
             : 'The receiving device did not confirm the file data in time.',
         ))
       }, timeoutMs)
@@ -2506,6 +2506,7 @@ function App() {
 
     try {
       setError('')
+      const root = await getOpfsRoot()
       const storage = (navigator as NavigatorWithOpfs).storage
       const estimate = await storage.estimate()
       if (
@@ -2516,7 +2517,6 @@ function App() {
         throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
       }
 
-      const root = await getOpfsRoot()
       const fileHandle = await root.getFileHandle(incoming.storageName, { create: true })
       const writer = await fileHandle.createWritable()
 
