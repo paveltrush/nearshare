@@ -33,6 +33,7 @@ type ServerMessage = {
 type TransferMessage =
   | { type: 'file-start'; transferId: string; name: string; size: number; mimeType: string }
   | { type: 'file-ready'; transferId: string }
+  | { type: 'file-batch-end'; transferId: string; expectedReceivedBytes: number }
   | { type: 'file-chunk-ack'; transferId: string; receivedBytes: number }
   | { type: 'file-end'; transferId: string }
   | { type: 'file-complete'; transferId: string; receivedBytes: number }
@@ -47,7 +48,6 @@ type IncomingFile = {
   size: number
   mimeType: string
   receivedBytes: number
-  chunksSinceAck: number
 }
 
 type FileSystemWritableFileStreamLike = {
@@ -938,10 +938,17 @@ function App() {
 
 
 
+    let messageQueue = Promise.resolve()
     channel.onmessage = (event: MessageEvent) => {
-
-      void handleDataChannelMessage(event.data)
-
+      // Process incoming binary chunks and control messages in strict channel order.
+      messageQueue = messageQueue
+        .then(() => handleDataChannelMessage(event.data))
+        .catch((err) => {
+          logStep('webrtc.data_channel.message_processing_failed', 'error', {
+            error_message: getErrorMessage(err, 'Could not process incoming data.').slice(0, 250),
+          })
+          setError('Could not process incoming transfer data.')
+        })
     }
 
   }
@@ -1944,6 +1951,11 @@ function App() {
           }
 
           const expectedReceivedBytes = offset
+          sendTransferControl(channel, {
+            type: 'file-batch-end',
+            transferId,
+            expectedReceivedBytes,
+          })
           const acknowledgement = await waitForTransferResponse(
             transferId,
             'file-chunk-ack',
@@ -2238,6 +2250,26 @@ function App() {
         return
       }
 
+      if (message.type === 'file-batch-end') {
+        const incoming = incomingFileRef.current
+        const channel = dataChannelRef.current
+        if (
+          incoming &&
+          incoming.transferId === message.transferId &&
+          incoming.receivedBytes === message.expectedReceivedBytes &&
+          channel?.readyState === 'open'
+        ) {
+          sendTransferControl(channel, {
+            type: 'file-chunk-ack',
+            transferId: incoming.transferId,
+            receivedBytes: incoming.receivedBytes,
+          })
+        } else {
+          throw new Error('Received an unexpected file batch boundary.')
+        }
+        return
+      }
+
       if (message.type === 'file-start') {
         if (
           typeof message.transferId !== 'string' ||
@@ -2268,7 +2300,6 @@ function App() {
           size: message.size,
           mimeType: message.mimeType || 'application/octet-stream',
           receivedBytes: 0,
-          chunksSinceAck: 0,
         }
         incomingFileRef.current = incoming
         setPendingIncomingFile(incoming)
@@ -2286,19 +2317,6 @@ function App() {
         try {
           if (incoming.receivedBytes !== incoming.size) {
             throw new Error(`Received ${incoming.receivedBytes} of ${incoming.size} expected bytes.`)
-          }
-
-          // Confirm the final partial batch (fewer than CHUNKS_PER_ACK chunks).
-          if (incoming.chunksSinceAck > 0) {
-            const channel = dataChannelRef.current
-            if (channel?.readyState === 'open') {
-              sendTransferControl(channel, {
-                type: 'file-chunk-ack',
-                transferId: incoming.transferId,
-                receivedBytes: incoming.receivedBytes,
-              })
-            }
-            incoming.chunksSinceAck = 0
           }
 
           // Closing commits the browser-managed temporary write to the chosen file.
@@ -2370,18 +2388,8 @@ function App() {
           : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)),
       )
 
-      incoming.chunksSinceAck += 1
-      if (incoming.chunksSinceAck >= CHUNKS_PER_ACK) {
-        const channel = dataChannelRef.current
-        if (channel?.readyState === 'open') {
-          sendTransferControl(channel, {
-            type: 'file-chunk-ack',
-            transferId: incoming.transferId,
-            receivedBytes: incoming.receivedBytes,
-          })
-          incoming.chunksSinceAck = 0
-        }
-      }
+      // The sender marks the end of each bounded batch. The message queue
+      // guarantees this acknowledgement runs after all writes in that batch.
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
       await writer.abort().catch(() => undefined)
