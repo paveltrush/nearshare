@@ -4,7 +4,7 @@ import { track } from '../analytics/posthog'
 import './ExitSurvey.css'
 
 const STORAGE_KEY = 'nearshare.exit-survey-completed'
-const DELAY = 60 * 1000
+const DELAY = 2 *60 * 1000
 
 const reasons = [
   'Everything is fine',
