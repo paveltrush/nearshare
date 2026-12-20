@@ -325,9 +325,10 @@ async function getOpfsRoot(): Promise<OpfsDirectoryHandleLike> {
 async function createIncomingStorageWriter(
   storageName: string,
 ): Promise<{ storageName: string; writer: IncomingStorageWriter }> {
+  let opfsRoot: OpfsDirectoryHandleLike | null = null
   try {
-    const root = await getOpfsRoot()
-    const handle = await root.getFileHandle(storageName, { create: true })
+    opfsRoot = await getOpfsRoot()
+    const handle = await opfsRoot.getFileHandle(storageName, { create: true })
     const writer = await handle.createWritable()
     return {
       storageName: `opfs:${storageName}`,
@@ -338,6 +339,8 @@ async function createIncomingStorageWriter(
       },
     }
   } catch {
+    // Remove a partially-created OPFS entry before falling back to IndexedDB.
+    if (opfsRoot) await opfsRoot.removeEntry(storageName).catch(() => undefined)
     // Fall back to chunked IndexedDB storage on browsers without usable OPFS.
     const db = await openFilesDatabase()
     const prefix = `idb:${storageName}:`
@@ -2615,13 +2618,15 @@ function App() {
 
     try {
       setError('')
-      const estimate = await navigator.storage.estimate()
-      if (
-        typeof estimate.quota === 'number' &&
-        typeof estimate.usage === 'number' &&
-        incoming.size > estimate.quota - estimate.usage
-      ) {
-        throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
+      if (typeof navigator.storage?.estimate === 'function') {
+        const estimate = await navigator.storage.estimate()
+        if (
+          typeof estimate.quota === 'number' &&
+          typeof estimate.usage === 'number' &&
+          incoming.size > estimate.quota - estimate.usage
+        ) {
+          throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
+        }
       }
 
       const prepared = await createIncomingStorageWriter(incoming.storageName)
@@ -2643,8 +2648,9 @@ function App() {
         type: 'file-ready',
         transferId: incoming.transferId,
       })
-      logStep('file_transfer.opfs_storage_ready', 'info', {
+      logStep('file_transfer.storage_ready', 'info', {
         file_size_bytes: incoming.size,
+        storage_backend: incoming.storageName.startsWith('idb:') ? 'indexeddb' : 'opfs',
       })
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not prepare temporary storage for this file.')
