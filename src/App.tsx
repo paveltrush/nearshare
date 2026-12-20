@@ -58,7 +58,7 @@ type IncomingStorageWriter = {
 }
 
 type OpfsFileHandleLike = {
-  createWritable(): Promise<OpfsWritableFileStreamLike>
+  createWritable(): Promise<IncomingStorageWriter>
   getFile(): Promise<File>
 }
 
