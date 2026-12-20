@@ -1994,7 +1994,7 @@ function App() {
           mimeType: file.type || 'application/octet-stream',
         })
 
-        setTransferStatus(`Waiting for the receiver to choose where to save ${file.name}...`)
+        setTransferStatus(`Waiting for the receiver to prepare storage for ${file.name}...`)
         await readyPromise
 
         for (let offset = 0; offset < file.size;) {
@@ -2571,6 +2571,8 @@ function App() {
         throw new Error('The stored file size does not match the completed transfer.')
       }
 
+      // Create the object URL from the OPFS-backed File. This avoids rebuilding
+      // the complete file as an in-memory Blob before downloading it.
       const url = URL.createObjectURL(file)
       const link = document.createElement('a')
       link.href = url
@@ -2579,7 +2581,7 @@ function App() {
       document.body.appendChild(link)
       link.click()
       link.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      window.setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000)
 
       setError('')
       setTransferStatus(`Download started for ${received.name}.`)
