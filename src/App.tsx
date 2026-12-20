@@ -47,6 +47,7 @@ type IncomingFile = {
   size: number
   mimeType: string
   receivedBytes: number
+  chunksSinceAck: number
 }
 
 type FileSystemWritableFileStreamLike = {
@@ -81,6 +82,7 @@ const SIGNALING_URL = import.meta.env.DEV
   : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
 
 const CHUNK_SIZE = 64 * 1024
+const CHUNKS_PER_ACK = 8
 
 const RTC_CONFIG: RTCConfiguration = {
 
@@ -1922,17 +1924,26 @@ function App() {
         setTransferStatus(`Waiting for the receiver to choose where to save ${file.name}...`)
         await waitForTransferResponse(transferId, 'file-ready', 5 * 60_000)
 
-        for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
-          await waitForDataChannelCapacity(channel)
-          const buffer = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer()
+        for (let offset = 0; offset < file.size;) {
+          let batchBytes = 0
+          let chunksInBatch = 0
 
-          // The channel can close while the browser reads a file slice.
-          if (channel.readyState !== 'open') {
-            throw new Error('The direct connection closed while preparing file data.')
+          while (offset < file.size && chunksInBatch < CHUNKS_PER_ACK) {
+            await waitForDataChannelCapacity(channel)
+            const buffer = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer()
+
+            // The channel can close while the browser reads a file slice.
+            if (channel.readyState !== 'open') {
+              throw new Error('The direct connection closed while preparing file data.')
+            }
+
+            channel.send(buffer)
+            offset += buffer.byteLength
+            batchBytes += buffer.byteLength
+            chunksInBatch += 1
           }
 
-          channel.send(buffer)
-          const expectedReceivedBytes = offset + buffer.byteLength
+          const expectedReceivedBytes = offset
           const acknowledgement = await waitForTransferResponse(
             transferId,
             'file-chunk-ack',
@@ -1944,7 +1955,7 @@ function App() {
             throw new Error('The receiving device confirmed an unexpected file position.')
           }
 
-          sentBytes = Math.min(totalBytes, sentBytes + buffer.byteLength)
+          sentBytes = Math.min(totalBytes, sentBytes + batchBytes)
           setTransferProgress(totalBytes === 0 ? 100 : Math.round((sentBytes / totalBytes) * 100))
         }
 
@@ -2257,6 +2268,7 @@ function App() {
           size: message.size,
           mimeType: message.mimeType || 'application/octet-stream',
           receivedBytes: 0,
+          chunksSinceAck: 0,
         }
         incomingFileRef.current = incoming
         setPendingIncomingFile(incoming)
@@ -2274,6 +2286,19 @@ function App() {
         try {
           if (incoming.receivedBytes !== incoming.size) {
             throw new Error(`Received ${incoming.receivedBytes} of ${incoming.size} expected bytes.`)
+          }
+
+          // Confirm the final partial batch (fewer than CHUNKS_PER_ACK chunks).
+          if (incoming.chunksSinceAck > 0) {
+            const channel = dataChannelRef.current
+            if (channel?.readyState === 'open') {
+              sendTransferControl(channel, {
+                type: 'file-chunk-ack',
+                transferId: incoming.transferId,
+                receivedBytes: incoming.receivedBytes,
+              })
+            }
+            incoming.chunksSinceAck = 0
           }
 
           // Closing commits the browser-managed temporary write to the chosen file.
@@ -2345,13 +2370,17 @@ function App() {
           : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)),
       )
 
-      const channel = dataChannelRef.current
-      if (channel?.readyState === 'open') {
-        sendTransferControl(channel, {
-          type: 'file-chunk-ack',
-          transferId: incoming.transferId,
-          receivedBytes: incoming.receivedBytes,
-        })
+      incoming.chunksSinceAck += 1
+      if (incoming.chunksSinceAck >= CHUNKS_PER_ACK) {
+        const channel = dataChannelRef.current
+        if (channel?.readyState === 'open') {
+          sendTransferControl(channel, {
+            type: 'file-chunk-ack',
+            transferId: incoming.transferId,
+            receivedBytes: incoming.receivedBytes,
+          })
+          incoming.chunksSinceAck = 0
+        }
       }
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
