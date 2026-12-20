@@ -31,31 +31,47 @@ type ServerMessage = {
 
 
 type TransferMessage =
-
-  | { type: 'file-start'; name: string; size: number; mimeType: string }
-
-  | { type: 'file-end' }
-
+  | { type: 'file-start'; transferId: string; name: string; size: number; mimeType: string }
+  | { type: 'file-ready'; transferId: string }
+  | { type: 'file-chunk-ack'; transferId: string; receivedBytes: number }
+  | { type: 'file-end'; transferId: string }
+  | { type: 'file-complete'; transferId: string; receivedBytes: number }
+  | { type: 'file-error'; transferId: string; message: string }
   | { type: 'text-share'; id: string; text: string }
-
   | { type: 'text-share-ack'; id: string }
-
   | { type: 'session-end'; reason?: 'sender-disconnected' }
 
-
-
 type IncomingFile = {
-
+  transferId: string
   name: string
-
   size: number
-
   mimeType: string
-
-  chunks: BlobPart[]
-
   receivedBytes: number
+}
 
+type FileSystemWritableFileStreamLike = {
+  write(data: ArrayBuffer): Promise<void>
+  close(): Promise<void>
+  abort(): Promise<void>
+}
+
+type FileSystemFileHandleLike = {
+  createWritable(): Promise<FileSystemWritableFileStreamLike>
+}
+
+type WindowWithSaveFilePicker = Window & {
+  showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandleLike>
+}
+
+type TransferResponse = Extract<
+  TransferMessage,
+  { type: 'file-ready' | 'file-chunk-ack' | 'file-complete' }
+>
+
+type PendingTransferAck = {
+  resolve: (message: TransferResponse) => void
+  reject: (error: Error) => void
+  timeoutId: number
 }
 
 
@@ -317,6 +333,7 @@ function App() {
   const [transferProgress, setTransferProgress] = useState(0)
 
   const [receivedFiles, setReceivedFiles] = useState<string[]>([])
+  const [pendingIncomingFile, setPendingIncomingFile] = useState<IncomingFile | null>(null)
   const [receivedTexts, setReceivedTexts] = useState<ReceivedText[]>([])
   const [copiedTextId, setCopiedTextId] = useState<string | null>(null)
 
@@ -335,6 +352,7 @@ function App() {
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([])
 
   const incomingFileRef = useRef<IncomingFile | null>(null)
+  const incomingWriterRef = useRef<FileSystemWritableFileStreamLike | null>(null)
 
   const transferBusyRef = useRef(false)
   const activeSenderCodeRef = useRef(initialRecovery?.code ?? '')
@@ -347,6 +365,7 @@ function App() {
   const retryTimerRef = useRef<number | null>(null)
   const channelErrorTimerRef = useRef<number | null>(null)
   const pendingTextAcksRef = useRef<Map<string, PendingTextAck>>(new Map())
+  const pendingTransferAcksRef = useRef<Map<string, PendingTransferAck>>(new Map())
   const textMessageCounterRef = useRef(0)
   const screenRef = useRef(screen)
   const senderStepRef = useRef(senderStep)
@@ -799,10 +818,27 @@ function App() {
     }
   }
 
+  function clearPendingTransferAcks(reason: string) {
+    for (const [key, pending] of pendingTransferAcksRef.current) {
+      window.clearTimeout(pending.timeoutId)
+      pending.reject(new Error(reason))
+      pendingTransferAcksRef.current.delete(key)
+    }
+  }
+
+  function abortIncomingWriter() {
+    const writer = incomingWriterRef.current
+    incomingWriterRef.current = null
+    incomingFileRef.current = null
+    setPendingIncomingFile(null)
+    if (writer) void writer.abort().catch(() => undefined)
+  }
 
   function closePeerConnection() {
 
     clearPendingTextAcks('The connection closed before the receiving device confirmed the text.')
+    clearPendingTransferAcks('The direct connection closed before the file transfer was confirmed.')
+    abortIncomingWriter()
     clearChannelErrorTimer()
 
     const channel = dataChannelRef.current
@@ -859,6 +895,8 @@ function App() {
     channel.onclose = () => {
       logStep('webrtc.data_channel.closed', 'warn')
 
+      clearPendingTransferAcks('The direct connection closed during file transfer.')
+      abortIncomingWriter()
       clearChannelErrorTimer()
       setDataChannelReady(false)
 
@@ -1809,6 +1847,37 @@ function App() {
   }
 
 
+  function waitForTransferResponse(
+    transferId: string,
+    expectedType: TransferResponse['type'],
+    timeoutMs: number,
+  ): Promise<TransferResponse> {
+    const key = `${transferId}:${expectedType}`
+    return new Promise((resolve, reject) => {
+      const timeoutId = window.setTimeout(() => {
+        pendingTransferAcksRef.current.delete(key)
+        reject(new Error(
+          expectedType === 'file-ready'
+            ? 'The receiving device did not choose a save location in time.'
+            : 'The receiving device did not confirm the file data in time.',
+        ))
+      }, timeoutMs)
+
+      pendingTransferAcksRef.current.set(key, {
+        resolve,
+        reject,
+        timeoutId,
+      })
+    })
+  }
+
+  function sendTransferControl(channel: RTCDataChannel, message: TransferMessage) {
+    if (channel.readyState !== 'open') {
+      throw new Error('The direct connection closed during transfer.')
+    }
+    channel.send(JSON.stringify(message))
+  }
+
   async function sendFiles() {
     logStep('file_transfer.send_requested', 'info', {
       files_count: files.length,
@@ -1817,29 +1886,18 @@ function App() {
     const channel = dataChannelRef.current
 
     if (!channel || channel.readyState !== 'open') {
-
       setError('Wait until the direct connection is ready before sending files.')
-
       return
-
     }
 
     if (files.length === 0 || transferBusyRef.current) return
 
-
-
     transferBusyRef.current = true
-
     setIsSending(true)
-
     setError('')
-
     setTransferProgress(0)
 
-
-
     const totalBytes = files.reduce((total, file) => total + file.size, 0)
-
     logStep('file_transfer.started', 'info', { files_count: files.length, total_bytes: totalBytes })
     track('transfer_started', {
       type: 'files',
@@ -1849,54 +1907,59 @@ function App() {
 
     let sentBytes = 0
 
-
-
     try {
-
       for (const file of files) {
+        const transferId = `file-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
-        channel.send(JSON.stringify({
-
+        sendTransferControl(channel, {
           type: 'file-start',
-
+          transferId,
           name: file.name,
-
           size: file.size,
-
           mimeType: file.type || 'application/octet-stream',
+        })
 
-        } satisfies TransferMessage))
-
-
+        setTransferStatus(`Waiting for the receiver to choose where to save ${file.name}...`)
+        await waitForTransferResponse(transferId, 'file-ready', 5 * 60_000)
 
         for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
-
           await waitForDataChannelCapacity(channel)
-
           const buffer = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer()
 
+          // The channel can close while the browser reads a file slice.
+          if (channel.readyState !== 'open') {
+            throw new Error('The direct connection closed while preparing file data.')
+          }
+
           channel.send(buffer)
+          const expectedReceivedBytes = offset + buffer.byteLength
+          const acknowledgement = await waitForTransferResponse(
+            transferId,
+            'file-chunk-ack',
+            2 * 60_000,
+          )
 
-          sentBytes += buffer.byteLength
+          if (acknowledgement.type !== 'file-chunk-ack' ||
+              acknowledgement.receivedBytes !== expectedReceivedBytes) {
+            throw new Error('The receiving device confirmed an unexpected file position.')
+          }
 
+          sentBytes = Math.min(totalBytes, sentBytes + buffer.byteLength)
           setTransferProgress(totalBytes === 0 ? 100 : Math.round((sentBytes / totalBytes) * 100))
-
         }
 
-
-
-        channel.send(JSON.stringify({ type: 'file-end' } satisfies TransferMessage))
-
+        sendTransferControl(channel, { type: 'file-end', transferId })
+        const completion = await waitForTransferResponse(transferId, 'file-complete', 5 * 60_000)
+        if (completion.type !== 'file-complete' || completion.receivedBytes !== file.size) {
+          throw new Error('The receiving device could not confirm the completed file.')
+        }
       }
 
       setTransferProgress(100)
-
       setSentFiles(files.map((file) => ({ name: file.name, size: file.size })))
       setSentText('')
       setSenderContentType('files')
-
       setTransferStatus(`Sent ${files.length} file${files.length === 1 ? '' : 's'} successfully.`)
-
       clearSenderRecovery()
       void clearPersistedFiles()
       setSenderStep('success')
@@ -1906,35 +1969,26 @@ function App() {
         files_count: files.length,
         total_bytes: totalBytes,
       })
-
       trackFileConversion()
-
     } catch (err) {
+      clearPendingTransferAcks('The file transfer was stopped.')
       logStep('file_transfer.failed', 'error', {
         error_message: getErrorMessage(err, 'File transfer failed.').slice(0, 250),
         bytes_sent: sentBytes,
         total_bytes: totalBytes,
       })
-
       setError(getErrorMessage(err, 'File transfer failed.'))
-
       setTransferStatus('Transfer failed.')
-
       posthog.captureException(getErrorMessage(err, 'File transfer failed.'), {
         source: 'webrtc',
         action: 'file_transfer',
         screen: screenRef.current,
         message: getErrorMessage(err, 'File transfer failed.')
       })
-
     } finally {
-
       transferBusyRef.current = false
-
       setIsSending(false)
-
     }
-
   }
 
 
@@ -2090,6 +2144,32 @@ function App() {
 
 
 
+      if (
+        message.type === 'file-ready' ||
+        message.type === 'file-chunk-ack' ||
+        message.type === 'file-complete'
+      ) {
+        const key = `${message.transferId}:${message.type}`
+        const pending = pendingTransferAcksRef.current.get(key)
+        if (pending) {
+          window.clearTimeout(pending.timeoutId)
+          pendingTransferAcksRef.current.delete(key)
+          pending.resolve(message)
+        }
+        return
+      }
+
+      if (message.type === 'file-error') {
+        for (const [key, pending] of pendingTransferAcksRef.current) {
+          if (key.startsWith(`${message.transferId}:`)) {
+            window.clearTimeout(pending.timeoutId)
+            pendingTransferAcksRef.current.delete(key)
+            pending.reject(new Error(message.message || 'The receiving device could not save the file.'))
+          }
+        }
+        return
+      }
+
       if (message.type === 'text-share-ack') {
         logStep('text_transfer.ack_received', 'debug')
         const pending = pendingTextAcksRef.current.get(message.id)
@@ -2148,52 +2228,92 @@ function App() {
       }
 
       if (message.type === 'file-start') {
-        logStep('file_transfer.incoming_file_started', 'info', {
-          file_size_bytes: typeof message.size === 'number' ? message.size : 0,
-          mime_type: typeof message.mimeType === 'string' ? message.mimeType : 'unknown',
-        })
-
-        const start = message as Extract<TransferMessage, { type: 'file-start' }>
-
-        incomingFileRef.current = {
-
-          name: sanitizeFileName(start.name),
-
-          size: Math.max(0, start.size),
-
-          mimeType: start.mimeType || 'application/octet-stream',
-
-          chunks: [],
-
-          receivedBytes: 0,
-
+        if (
+          typeof message.transferId !== 'string' ||
+          typeof message.name !== 'string' ||
+          typeof message.size !== 'number' ||
+          !Number.isFinite(message.size) ||
+          message.size < 0
+        ) {
+          setError('Received invalid file information.')
+          return
         }
 
-        setTransferStatus(`Receiving ${sanitizeFileName(start.name)}...`)
+        if (incomingFileRef.current || incomingWriterRef.current) {
+          const channel = dataChannelRef.current
+          if (channel?.readyState === 'open') {
+            sendTransferControl(channel, {
+              type: 'file-error',
+              transferId: message.transferId,
+              message: 'Another file is already being received.',
+            })
+          }
+          return
+        }
 
+        const incoming: IncomingFile = {
+          transferId: message.transferId,
+          name: sanitizeFileName(message.name),
+          size: message.size,
+          mimeType: message.mimeType || 'application/octet-stream',
+          receivedBytes: 0,
+        }
+        incomingFileRef.current = incoming
+        setPendingIncomingFile(incoming)
+        setTransferStatus(`Waiting for you to choose where to save ${incoming.name}...`)
         setTransferProgress(0)
-
-      } else if (message.type === 'file-end') {
-
-        const incoming = incomingFileRef.current
-
-        if (!incoming) return
-
-        const blob = new Blob(incoming.chunks, { type: incoming.mimeType })
-
-        downloadBlob(blob, incoming.name)
-
-        setReceivedFiles((current) => [...current, incoming.name])
-
-        setTransferStatus(`Received ${incoming.name} successfully.`)
-
-        setTransferProgress(100)
-        logStep('file_transfer.incoming_file_completed', 'info', {
-          file_size_bytes: incoming.receivedBytes,
+        logStep('file_transfer.incoming_file_waiting_for_save_location', 'info', {
+          file_size_bytes: incoming.size,
+          mime_type: incoming.mimeType,
         })
+      } else if (message.type === 'file-end') {
+        const incoming = incomingFileRef.current
+        const writer = incomingWriterRef.current
+        if (!incoming || !writer || incoming.transferId !== message.transferId) return
 
-        incomingFileRef.current = null
+        try {
+          if (incoming.receivedBytes !== incoming.size) {
+            throw new Error(`Received ${incoming.receivedBytes} of ${incoming.size} expected bytes.`)
+          }
 
+          // Closing commits the browser-managed temporary write to the chosen file.
+          await writer.close()
+          incomingWriterRef.current = null
+          incomingFileRef.current = null
+          setPendingIncomingFile(null)
+          setReceivedFiles((current) => [...current, incoming.name])
+          setTransferStatus(`Received ${incoming.name} successfully.`)
+          setTransferProgress(100)
+
+          const channel = dataChannelRef.current
+          if (channel?.readyState === 'open') {
+            sendTransferControl(channel, {
+              type: 'file-complete',
+              transferId: incoming.transferId,
+              receivedBytes: incoming.receivedBytes,
+            })
+          }
+
+          logStep('file_transfer.incoming_file_completed', 'info', {
+            file_size_bytes: incoming.receivedBytes,
+          })
+        } catch (err) {
+          const messageText = getErrorMessage(err, 'Could not finish writing the received file.')
+          await writer.abort().catch(() => undefined)
+          incomingWriterRef.current = null
+          incomingFileRef.current = null
+          setPendingIncomingFile(null)
+          setError(messageText)
+          setTransferStatus('Could not save the received file.')
+          const channel = dataChannelRef.current
+          if (channel?.readyState === 'open') {
+            sendTransferControl(channel, {
+              type: 'file-error',
+              transferId: incoming.transferId,
+              message: messageText,
+            })
+          }
+        }
       }
 
       return
@@ -2203,25 +2323,123 @@ function App() {
 
 
     const incoming = incomingFileRef.current
+    const writer = incomingWriterRef.current
 
-    if (!incoming) {
-
-      setError('Received file data without file metadata.')
-
+    if (!incoming || !writer) {
+      setError('Received file data before a save location was selected.')
       return
-
     }
 
+    try {
+      const buffer = data instanceof Blob ? await data.arrayBuffer() : data as ArrayBuffer
+      if (!(buffer instanceof ArrayBuffer)) {
+        throw new Error('Received an unsupported file-data chunk.')
+      }
 
+      await writer.write(buffer)
+      incoming.receivedBytes += buffer.byteLength
 
-    const chunk = data instanceof Blob ? data : new Blob([data as BlobPart])
+      setTransferProgress(
+        incoming.size === 0
+          ? 100
+          : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)),
+      )
 
-    incoming.chunks.push(chunk)
+      const channel = dataChannelRef.current
+      if (channel?.readyState === 'open') {
+        sendTransferControl(channel, {
+          type: 'file-chunk-ack',
+          transferId: incoming.transferId,
+          receivedBytes: incoming.receivedBytes,
+        })
+      }
+    } catch (err) {
+      const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
+      await writer.abort().catch(() => undefined)
+      incomingWriterRef.current = null
+      incomingFileRef.current = null
+      setPendingIncomingFile(null)
+      setError(messageText)
+      setTransferStatus('File transfer stopped because the file could not be saved.')
 
-    incoming.receivedBytes += chunk.size
+      const channel = dataChannelRef.current
+      if (channel?.readyState === 'open') {
+        sendTransferControl(channel, {
+          type: 'file-error',
+          transferId: incoming.transferId,
+          message: messageText,
+        })
+      }
+    }
+  }
 
-    setTransferProgress(incoming.size === 0 ? 100 : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)))
+  async function acceptIncomingFile() {
+    const incoming = incomingFileRef.current
+    if (!incoming || incomingWriterRef.current) return
 
+    const picker = (window as WindowWithSaveFilePicker).showSaveFilePicker
+    if (!picker) {
+      setError('Your browser does not support choosing a save location for large files. Please open NearShare in desktop Chrome or Edge.')
+      return
+    }
+
+    try {
+      setError('')
+      const fileHandle = await picker({ suggestedName: incoming.name })
+      const writer = await fileHandle.createWritable()
+
+      const channel = dataChannelRef.current
+      if (!channel || channel.readyState !== 'open') {
+        await writer.abort().catch(() => undefined)
+        throw new Error('The sending device disconnected before the file transfer started.')
+      }
+
+      incomingWriterRef.current = writer
+      setPendingIncomingFile(null)
+      setTransferStatus(`Receiving ${incoming.name}...`)
+
+      sendTransferControl(channel, {
+        type: 'file-ready',
+        transferId: incoming.transferId,
+      })
+      logStep('file_transfer.save_location_selected', 'info', {
+        file_size_bytes: incoming.size,
+      })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setTransferStatus('Save cancelled. Choose a location to receive this file when you are ready.')
+        return
+      }
+      const messageText = getErrorMessage(err, 'Could not create the destination file.')
+      setError(messageText)
+      setTransferStatus('Could not start receiving the file.')
+
+      const channel = dataChannelRef.current
+      if (channel?.readyState === 'open') {
+        sendTransferControl(channel, {
+          type: 'file-error',
+          transferId: incoming.transferId,
+          message: messageText,
+        })
+      }
+      incomingFileRef.current = null
+      setPendingIncomingFile(null)
+    }
+  }
+
+  function cancelIncomingFile() {
+    const incoming = incomingFileRef.current
+    if (!incoming) return
+    const channel = dataChannelRef.current
+    if (channel?.readyState === 'open') {
+      sendTransferControl(channel, {
+        type: 'file-error',
+        transferId: incoming.transferId,
+        message: 'The receiving device cancelled the transfer.',
+      })
+    }
+    abortIncomingWriter()
+    setTransferStatus('Incoming file cancelled.')
   }
 
 
@@ -2808,12 +3026,34 @@ function App() {
 
             {transferStatus && <p className="pairing-status" role="status">{transferStatus}</p>}
 
+            {pendingIncomingFile && (
+              <div className="incoming-file-prompt">
+                <div className="incoming-file-details">
+                  <strong>{pendingIncomingFile.name}</strong>
+                  <span>{formatFileSize(pendingIncomingFile.size)}</span>
+                </div>
+                {typeof (window as WindowWithSaveFilePicker).showSaveFilePicker === 'function' ? (
+                  <>
+                    <p>Choose where to save this file. NearShare will write incoming chunks to the selected file as they arrive.</p>
+                    <button className="connect-button" onClick={() => void acceptIncomingFile()}>
+                      Accept and choose save location
+                    </button>
+                  </>
+                ) : (
+                  <p className="pairing-error">
+                    This browser does not support the save dialog needed for large-file transfers. Open NearShare in desktop Chrome or Edge to receive this file.
+                  </p>
+                )}
+                <button className="cancel-incoming-button" onClick={cancelIncomingFile}>Cancel transfer</button>
+              </div>
+            )}
+
             {(transferStatus || transferProgress > 0) && <progress className="transfer-progress" max={100} value={transferProgress} />}
 
             {((peerJoined && dataChannelReady) || senderTemporarilyDisconnected) && (
               <div className="step-instruction">
                 <span className="step-instruction-icon">2</span>
-                <div><strong>Ready to receive</strong><p>Keep this page open. Files sent by the other device will download in your browser. Shared text will appear below, where you can copy it.</p></div>
+                <div><strong>Ready to receive</strong><p>Keep this page open. When a file arrives, choose where to save it. Shared text will appear below, where you can copy it.</p></div>
               </div>
             )}
 
