@@ -23,7 +23,8 @@ type Session = {
   code: string
   receiver: WebSocket
   sender?: WebSocket
-  expiresAt: number
+  // null means the session has been paired and no longer has a pairing-code TTL.
+  expiresAt: number | null
   filePickerOpenedAt?: number
 }
 
@@ -245,7 +246,7 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
 
     const session = sessions.get(message.code)
 
-    if (!session || session.expiresAt <= Date.now()) {
+    if (!session || (session.expiresAt !== null && session.expiresAt <= Date.now())) {
       if (session) {
         removeSession(message.code, 'The pairing code expired.')
       }
@@ -266,6 +267,10 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
     }
 
     session.sender = socket
+
+    // The pairing-code TTL applies only until the first successful pairing.
+    // Keep the session alive for transfers and later reconnections until it is ended.
+    session.expiresAt = null
 
     // A successful reconnection ends the file-picker interruption state.
     session.filePickerOpenedAt = undefined
@@ -399,7 +404,7 @@ wss.on('connection', (socket) => {
 // Expire unused pairing sessions automatically.
 const cleanupTimer = setInterval(() => {
   for (const [code, session] of sessions) {
-    if (session.expiresAt <= Date.now()) {
+    if (session.expiresAt !== null && session.expiresAt <= Date.now()) {
       removeSession(code, 'The pairing code expired.')
     }
   }
