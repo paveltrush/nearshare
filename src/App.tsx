@@ -2312,6 +2312,19 @@ function App() {
           file_size_bytes: incoming.size,
           mime_type: incoming.mimeType,
         })
+
+        if (typeof (window as WindowWithSaveFilePicker).showSaveFilePicker !== 'function') {
+          const messageText = 'This browser does not support the save dialog needed for large-file transfers. Please open NearShare in desktop Chrome or Edge.'
+          setError(messageText)
+          const channel = dataChannelRef.current
+          if (channel?.readyState === 'open') {
+            sendTransferControl(channel, {
+              type: 'file-error',
+              transferId: incoming.transferId,
+              message: messageText,
+            })
+          }
+        }
       } else if (message.type === 'file-end') {
         const incoming = incomingFileRef.current
         const writer = incomingWriterRef.current
@@ -2451,6 +2464,9 @@ function App() {
         return
       }
       const messageText = getErrorMessage(err, 'Could not create the destination file.')
+      const writer = incomingWriterRef.current
+      incomingWriterRef.current = null
+      if (writer) await writer.abort().catch(() => undefined)
       setError(messageText)
       setTransferStatus('Could not start receiving the file.')
 
