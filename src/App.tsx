@@ -104,6 +104,21 @@ type SharedPayload = {
 
 const SHARED_PAYLOAD_KEY = 'pending-share-payload'
 
+type DiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error'
+type DiagnosticLogAttributes = Record<string, string | number | boolean | null>
+
+function captureDiagnosticLog(
+  body: string,
+  level: DiagnosticLogLevel = 'info',
+  attributes: DiagnosticLogAttributes = {},
+) {
+  posthog.captureLog({
+    body,
+    level,
+    attributes: { app: 'nearshare', ...attributes },
+  })
+}
+
 function readSenderRecovery(): SenderRecovery | null {
   try {
     const raw = window.localStorage.getItem(SENDER_RECOVERY_KEY)
@@ -338,8 +353,27 @@ function App() {
   screenRef.current = screen
   senderStepRef.current = senderStep
 
+  const logStep = (
+    body: string,
+    level: DiagnosticLogLevel = 'info',
+    attributes: DiagnosticLogAttributes = {},
+  ) => {
+    captureDiagnosticLog(body, level, {
+      screen: screenRef.current,
+      sender_step: senderStepRef.current,
+      pairing_session_id: pairingSessionIdRef.current ?? '',
+      ...attributes,
+    })
+  }
+
   useEffect(() => {
     const handleError = (event: ErrorEvent) => {
+      logStep('application.window_error', 'error', {
+        error_message: event.message.slice(0, 250),
+        source_file: event.filename ? event.filename.split('/').pop() ?? '' : '',
+        line: event.lineno,
+        column: event.colno,
+      })
       posthog.captureException(event, {
         source: 'application',
         screen: screenRef.current,
@@ -347,6 +381,10 @@ function App() {
     }
 
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      logStep('application.unhandled_rejection', 'error', {
+        rejection_type: event.reason instanceof Error ? event.reason.name : typeof event.reason,
+        error_message: getErrorMessage(event.reason, 'Unhandled promise rejection').slice(0, 250),
+      })
       posthog.captureException(event, {
         source: 'application',
         screen: screenRef.current,
@@ -391,13 +429,25 @@ function App() {
     }
     if (!params.has('shared') || shareImportStartedRef.current) return
     shareImportStartedRef.current = true
+    logStep('pwa_share_target.import_started')
 
     void consumeSharedPayload()
       .then((payload) => {
-        if (!payload) return
+        if (!payload) {
+          logStep('pwa_share_target.payload_missing', 'warn')
+          return
+        }
         const sharedFiles = Array.isArray(payload.files) ? payload.files : []
         const sharedText = typeof payload.text === 'string' ? payload.text : ''
-        if (sharedFiles.length === 0 && !sharedText.trim()) return
+        logStep('pwa_share_target.payload_loaded', 'debug', {
+          files_count: sharedFiles.length,
+          includes_text: Boolean(sharedText.trim()),
+          text_length: sharedText.length,
+        })
+        if (sharedFiles.length === 0 && !sharedText.trim()) {
+          logStep('pwa_share_target.payload_empty', 'warn')
+          return
+        }
         track('pwa_share_received', {
           files_count: sharedFiles.length,
           includes_text: Boolean(sharedText.trim()),
@@ -432,7 +482,10 @@ function App() {
               : 'Shared text is ready. Connect to a device, review it, then send.',
         )
       })
-      .catch(() => {
+      .catch((err) => {
+        logStep('pwa_share_target.import_failed', 'error', {
+          error_message: getErrorMessage(err, 'Could not load shared content').slice(0, 250),
+        })
         setError('Could not load the content shared with NearShare. Please try again.')
         posthog.captureException(new Error('Could not load the content shared with NearShare'), {
           source: 'pwa_share_target',
@@ -449,8 +502,13 @@ function App() {
   useEffect(() => {
     if (!initialRecovery || recoveryStartedRef.current) return
     recoveryStartedRef.current = true
+    logStep('sender_recovery.started', 'info', {
+      saved_sender_step: initialRecovery.senderStep,
+      recovery_remaining_ms: Math.max(0, initialRecovery.expiresAt - Date.now()),
+    })
 
     if (initialRecovery.expiresAt <= Date.now()) {
+      logStep('sender_recovery.expired', 'warn')
       clearSenderRecovery()
       sessionActiveRef.current = false
       activeSenderCodeRef.current = ''
@@ -468,6 +526,7 @@ function App() {
 
     void restoreSelectedFiles()
       .then((restoredFiles) => {
+        logStep('sender_recovery.files_restored', 'info', { files_count: restoredFiles.length })
         setFiles((currentFiles) => {
           const mergedFiles = [...restoredFiles]
           for (const currentFile of currentFiles) {
@@ -612,6 +671,7 @@ function App() {
 
 
 
+    logStep('receiver.websocket.connect_started')
     const socket = new WebSocket(SIGNALING_URL)
 
     socketRef.current = socket
@@ -619,6 +679,7 @@ function App() {
 
 
     socket.onopen = () => {
+      logStep('receiver.websocket.open')
 
       setConnectionStatus('Waiting for device')
 
@@ -639,7 +700,7 @@ function App() {
 
 
     socket.onerror = () => {
-
+      logStep('receiver.websocket.error', 'error')
       posthog.captureException('Could not connect to the signaling server', {
         source: 'webrtc',
         action: 'connection_establishment',
@@ -656,6 +717,7 @@ function App() {
 
 
     socket.onclose = () => {
+      logStep('receiver.websocket.closed', 'warn')
 
       if (socketRef.current === socket) {
 
@@ -704,13 +766,17 @@ function App() {
     const socket = socketRef.current
 
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-
+      logStep('signaling.send_skipped_socket_not_open', 'warn', {
+        message_type: String(message.type ?? 'unknown'),
+        socket_state: socket?.readyState ?? 'missing',
+      })
       setError('The signaling connection is not available. Reconnect and try again.')
 
       return
 
     }
 
+    logStep('signaling.message.sent', 'debug', { message_type: String(message.type ?? 'unknown') })
     socket.send(JSON.stringify(message))
 
   }
@@ -772,6 +838,7 @@ function App() {
 
 
     channel.onopen = () => {
+      logStep('webrtc.data_channel.open')
       track('device_connected', {
         role: screenRef.current,
         pairing_session_id: pairingSessionIdRef.current,
@@ -790,6 +857,7 @@ function App() {
 
 
     channel.onclose = () => {
+      logStep('webrtc.data_channel.closed', 'warn')
 
       clearChannelErrorTimer()
       setDataChannelReady(false)
@@ -806,6 +874,7 @@ function App() {
 
 
     channel.onerror = () => {
+      logStep('webrtc.data_channel.error', 'error')
 
       // Some browsers emit an RTCDataChannel error as the remote peer is
       // shutting down. Wait briefly for the normal close/disconnect signal
@@ -868,6 +937,10 @@ function App() {
 
 
     pc.onconnectionstatechange = () => {
+      logStep('webrtc.peer_connection.state_changed', pc.connectionState === 'failed' ? 'error' : 'debug', {
+        connection_state: pc.connectionState,
+        ice_connection_state: pc.iceConnectionState,
+      })
 
       if (pc.connectionState === 'failed') {
 
@@ -902,6 +975,7 @@ function App() {
 
 
   async function createOffer() {
+    logStep('webrtc.offer.create_started')
 
     try {
 
@@ -954,9 +1028,12 @@ function App() {
 
 
 
+    logStep('signaling.message.received', 'debug', { message_type: message.type })
+
     switch (message.type) {
 
       case 'session-created': {
+        logStep('receiver.session.created')
         pairingSessionIdRef.current = message.sessionId ?? null
 
         setPairingCode(message.code ?? '')
@@ -973,6 +1050,7 @@ function App() {
 
 
       case 'session-joined': {
+        logStep('sender.session.joined')
         pairingSessionIdRef.current = message.sessionId ?? null
 
         track('pairing_succeeded', {
@@ -992,6 +1070,7 @@ function App() {
 
 
       case 'peer-joined': {
+        logStep('receiver.peer_joined')
         pairingSessionIdRef.current = message.sessionId ?? null
 
         track('pairing_succeeded', {
@@ -1146,6 +1225,7 @@ function App() {
       }
 
       case 'sender-temporarily-disconnected':
+        logStep('sender.temporarily_disconnected', 'warn')
         if (screen === 'receive') {
           setSenderTemporarilyDisconnected(true)
           setPeerJoined(false)
@@ -1156,6 +1236,7 @@ function App() {
         break
 
       case 'peer-disconnected':
+        logStep('peer.disconnected', 'warn')
 
         setPeerJoined(false)
         if (screen === 'receive') setError('')
@@ -1182,6 +1263,7 @@ function App() {
 
 
       case 'session-ended':
+        logStep('session.ended', 'warn', { reason: message.reason ?? 'unspecified' })
 
         if (screen === 'receive') {
           setSenderTemporarilyDisconnected(false)
@@ -1216,6 +1298,9 @@ function App() {
 
 
       case 'error':
+        logStep('signaling.server_error', 'error', {
+          error_message: (message.message ?? 'Unknown signaling error').slice(0, 250),
+        })
 
         if (recoveryAttemptRef.current && screen === 'send') {
           const serverMessage = message.message ?? 'Could not restore the previous connection.'
@@ -1276,10 +1361,12 @@ function App() {
     const normalizedCode = enteredCode.trim()
 
     if (!/^\d{6}$/.test(normalizedCode)) {
+      logStep('sender.pairing_code_validation_failed', 'warn', { entered_length: normalizedCode.length })
       setError('Please enter a valid six-digit pairing code.')
       return
     }
 
+    logStep('sender.pairing_code_submitted')
     intentionalDisconnectRef.current = false
     recoveryAttemptRef.current = false
     sessionActiveRef.current = false
@@ -1304,6 +1391,7 @@ function App() {
   }
 
   function startSenderSocket(code: string, isRecovery: boolean) {
+    logStep('sender.websocket.connect_requested', 'info', { is_recovery: isRecovery })
     if (intentionalDisconnectRef.current) return
 
     const connectFresh = () => {
@@ -1322,6 +1410,8 @@ function App() {
 
       socket.onopen = () => {
         if (socketRef.current !== socket) return
+        logStep('sender.websocket.open', 'debug', { is_recovery: isRecovery })
+        logStep('sender.session.join_requested', 'info', { is_recovery: isRecovery })
         socket.send(JSON.stringify({ type: 'join-session', code }))
       }
 
@@ -1330,6 +1420,7 @@ function App() {
       }
 
       socket.onerror = () => {
+        logStep('sender.websocket.error', 'error', { is_recovery: isRecovery })
         if (isRecovery) {
           setPairingStatus('Connection interrupted. Trying again...')
           posthog.captureException(new Error('Connection interrupted during recovery'), {
@@ -1349,6 +1440,7 @@ function App() {
 
       socket.onclose = () => {
         if (socketRef.current !== socket) return
+        logStep('sender.websocket.closed', 'warn', { is_recovery: isRecovery })
 
         socketRef.current = null
         setConnectionStatus('Disconnected')
@@ -1381,6 +1473,7 @@ function App() {
 
   function scheduleSenderRetry(code: string) {
     if (intentionalDisconnectRef.current || retryTimerRef.current !== null) return
+    logStep('sender.recovery.retry_scheduled', 'warn')
 
     const recovery = readSenderRecovery()
     if (!recovery || recovery.code !== code || recovery.expiresAt <= Date.now()) {
@@ -1479,6 +1572,7 @@ function App() {
 
 
   function disconnect() {
+    logStep('session.disconnect_requested', 'info', { intentional: true })
 
     // When the sender explicitly leaves, notify the receiver over the already
     // established WebRTC DataChannel. Unexpected socket/page interruptions do
@@ -1575,6 +1669,10 @@ function App() {
     markFilePickerClosed()
 
     const selectedFiles = Array.from(event.target.files ?? [])
+    logStep('file_picker.selection_returned', 'info', {
+      files_count: selectedFiles.length,
+      total_bytes: selectedFiles.reduce((total, file) => total + file.size, 0),
+    })
     if (selectedFiles.length > 0) {
       track('file_selected', {
         files_count: selectedFiles.length,
@@ -1615,6 +1713,10 @@ function App() {
 
 
   function openFilePicker() {
+    logStep('file_picker.open_requested', 'info', {
+      session_active: sessionActiveRef.current,
+      data_channel_state: dataChannelRef.current?.readyState ?? 'missing',
+    })
     const code = activeSenderCodeRef.current
     if (
       sessionActiveRef.current &&
@@ -1708,6 +1810,10 @@ function App() {
 
 
   async function sendFiles() {
+    logStep('file_transfer.send_requested', 'info', {
+      files_count: files.length,
+      total_bytes: files.reduce((total, file) => total + file.size, 0),
+    })
     const channel = dataChannelRef.current
 
     if (!channel || channel.readyState !== 'open') {
@@ -1734,6 +1840,7 @@ function App() {
 
     const totalBytes = files.reduce((total, file) => total + file.size, 0)
 
+    logStep('file_transfer.started', 'info', { files_count: files.length, total_bytes: totalBytes })
     track('transfer_started', {
       type: 'files',
       files_count: files.length,
@@ -1794,6 +1901,7 @@ function App() {
       void clearPersistedFiles()
       setSenderStep('success')
 
+      logStep('file_transfer.completed', 'info', { files_count: files.length, total_bytes: totalBytes })
       track('file_transfer_completed', {
         files_count: files.length,
         total_bytes: totalBytes,
@@ -1802,6 +1910,11 @@ function App() {
       trackFileConversion()
 
     } catch (err) {
+      logStep('file_transfer.failed', 'error', {
+        error_message: getErrorMessage(err, 'File transfer failed.').slice(0, 250),
+        bytes_sent: sentBytes,
+        total_bytes: totalBytes,
+      })
 
       setError(getErrorMessage(err, 'File transfer failed.'))
 
@@ -1830,6 +1943,7 @@ function App() {
     const channel = dataChannelRef.current
     const text = textToSend
 
+    logStep('text_transfer.send_requested', 'info', { text_length: text.length })
     track('text_share_started', {
       text_length: text.length,
     })
@@ -1884,11 +1998,16 @@ function App() {
       setTransferStatus('Text delivered to the receiving device.')
       clearSenderRecovery()
       setSenderStep('success')
+      logStep('text_transfer.completed', 'info', { text_length: text.length })
       track('text_transfer_completed', {
         text_length: text.length,
       })
       trackTextConversion()
     } catch (err) {
+      logStep('text_transfer.failed', 'error', {
+        error_message: getErrorMessage(err, 'Text transfer failed.').slice(0, 250),
+        text_length: text.length,
+      })
 
       posthog.captureException(err instanceof Error ? err : new Error(getErrorMessage(err, 'Text transfer failed.')), {
         source: 'webrtc',
@@ -1972,6 +2091,7 @@ function App() {
 
 
       if (message.type === 'text-share-ack') {
+        logStep('text_transfer.ack_received', 'debug')
         const pending = pendingTextAcksRef.current.get(message.id)
         if (pending) {
           window.clearTimeout(pending.timeoutId)
@@ -1982,6 +2102,9 @@ function App() {
       }
 
       if (message.type === 'text-share') {
+        logStep('text_transfer.message_received', 'info', {
+          text_length: typeof message.text === 'string' ? message.text.length : 0,
+        })
         if (typeof message.id !== 'string' || typeof message.text !== 'string') {
           setError('Received an invalid text-sharing message.')
           posthog.captureException(new Error('Received an invalid text-sharing message.'), {
@@ -2025,6 +2148,10 @@ function App() {
       }
 
       if (message.type === 'file-start') {
+        logStep('file_transfer.incoming_file_started', 'info', {
+          file_size_bytes: typeof message.size === 'number' ? message.size : 0,
+          mime_type: typeof message.mimeType === 'string' ? message.mimeType : 'unknown',
+        })
 
         const start = message as Extract<TransferMessage, { type: 'file-start' }>
 
@@ -2061,6 +2188,9 @@ function App() {
         setTransferStatus(`Received ${incoming.name} successfully.`)
 
         setTransferProgress(100)
+        logStep('file_transfer.incoming_file_completed', 'info', {
+          file_size_bytes: incoming.receivedBytes,
+        })
 
         incomingFileRef.current = null
 
@@ -2113,6 +2243,10 @@ function App() {
     return new Promise((resolve, reject) => {
 
       const timeout = window.setTimeout(() => {
+        captureDiagnosticLog('file_transfer.backpressure_wait_timed_out', 'error', {
+          buffered_amount_bytes: channel.bufferedAmount,
+          timeout_ms: 30000,
+        })
 
         cleanup()
 
