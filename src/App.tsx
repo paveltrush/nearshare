@@ -2430,15 +2430,15 @@ function App() {
     const incoming = incomingFileRef.current
     if (!incoming || incomingWriterRef.current) return
 
-    const picker = (window as WindowWithSaveFilePicker).showSaveFilePicker
-    if (!picker) {
+    const pickerWindow = window as WindowWithSaveFilePicker
+    if (typeof pickerWindow.showSaveFilePicker !== 'function') {
       setError('Your browser does not support choosing a save location for large files. Please open NearShare in desktop Chrome or Edge.')
       return
     }
 
     try {
       setError('')
-      const fileHandle = await picker({ suggestedName: incoming.name })
+      const fileHandle = await pickerWindow.showSaveFilePicker({ suggestedName: incoming.name })
       const writer = await fileHandle.createWritable()
 
       const channel = dataChannelRef.current
