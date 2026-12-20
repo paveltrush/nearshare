@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
-import { track } from './analytics/posthog'
+import { track, trackError } from './analytics/posthog'
 import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 import ExitSurvey from './survey/ExitSurvey'
@@ -382,6 +382,9 @@ function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (params.has('share-error')) {
+      posthog.captureException(new Error('NearShare could not import the shared content. Please try sharing it again.'), {
+        source: 'pwa_share_target',
+      })
       setError('NearShare could not import the shared content. Please try sharing it again.')
       window.history.replaceState({}, '', window.location.pathname)
       return
@@ -431,6 +434,11 @@ function App() {
       })
       .catch(() => {
         setError('Could not load the content shared with NearShare. Please try again.')
+        posthog.captureException(new Error('Could not load the content shared with NearShare'), {
+          source: 'pwa_share_target',
+          status: 'failed',
+          message: 'Could not load the content shared with NearShare. Please try again.',
+        })
       })
       .finally(() => {
         window.history.replaceState({}, '', window.location.pathname)
@@ -1228,6 +1236,11 @@ function App() {
             setConnectionStatus('Connection failed')
             setPairingStatus('The previous receiving session is no longer available. Ask the receiving device to create a new code.')
             setError(serverMessage)
+            posthog.captureException(new Error(serverMessage), {
+              source: 'sender_recovery',
+              status: sessionIsGone,
+              message: serverMessage
+            })
           } else {
             setPairingStatus('Temporary connection problem. Trying again...')
             setConnectionStatus('Reconnecting...')
@@ -1235,6 +1248,11 @@ function App() {
             socketRef.current = null
             if (failedSocket) failedSocket.close()
             scheduleSenderRetry(activeSenderCodeRef.current)
+           posthog.captureException(new Error(serverMessage), {
+              source: 'sender_recovery',
+              status: 'failed',
+              message: serverMessage
+            })
           }
         } else {
           setError(message.message ?? 'Something went wrong.')
@@ -1255,9 +1273,6 @@ function App() {
 
 
   function connectToCode() {
-    track('pairing_code_submitted', {
-      role: 'sender',
-    })
     const normalizedCode = enteredCode.trim()
 
     if (!/^\d{6}$/.test(normalizedCode)) {
@@ -1282,6 +1297,9 @@ function App() {
     setPeerJoined(false)
     closePeerConnection()
 
+    track('pairing_code_submitted', {
+      role: 'sender',
+    })
     startSenderSocket(normalizedCode, false)
   }
 
@@ -1314,9 +1332,18 @@ function App() {
       socket.onerror = () => {
         if (isRecovery) {
           setPairingStatus('Connection interrupted. Trying again...')
+          posthog.captureException(new Error('Connection interrupted during recovery'), {
+            source: 'sender_recovery',
+            status: 'interrupted',
+          })
         } else {
           setError('Could not connect to the signaling server.')
           setConnectionStatus('Connection failed')
+          posthog.captureException(new Error('Connection interrupted'), {
+            source: 'sender_recovery',
+            status: 'interrupted',
+            message: 'Could not connect to the signaling server.',
+          })
         }
       }
 
@@ -1363,6 +1390,11 @@ function App() {
       setSenderStep('connect')
       setConnectionStatus('Connection failed')
       setError('Automatic reconnection timed out. Ask the receiving device for a new pairing code.')
+      posthog.captureException(new Error('Automatic reconnection timed out'), {
+        source: 'sender_recovery',
+        status: 'interrupted',
+        message: 'Automatic reconnection timed out. Ask the receiving device for a new pairing code.',
+      })
       return
     }
 
@@ -1386,6 +1418,11 @@ function App() {
         setSenderStep('connect')
         setConnectionStatus('Connection failed')
         setError('Automatic reconnection timed out. Ask the receiving device for a new pairing code.')
+        posthog.captureException(new Error('Automatic reconnection timed out'), {
+          source: 'sender_recovery',
+          status: 'interrupted',
+          message: 'Automatic reconnection timed out. Ask the receiving device for a new pairing code.',
+        })
       }
     }, SENDER_RETRY_DELAY_MS)
   }
@@ -1446,12 +1483,12 @@ function App() {
     // When the sender explicitly leaves, notify the receiver over the already
     // established WebRTC DataChannel. Unexpected socket/page interruptions do
     // not send this control message, so the receiver can keep its recovery flow.
-    track('device_disconnected', {
-      role: screenRef.current,
-      pairing_session_id: pairingSessionIdRef.current,
-    })
     const activeChannel = dataChannelRef.current
     if (screenRef.current === 'send' && activeChannel?.readyState === 'open') {
+      track('device_disconnected', {
+        role: screenRef.current,
+        pairing_session_id: pairingSessionIdRef.current,
+      })
       try {
         activeChannel.send(JSON.stringify({
           type: 'session-end',
@@ -1482,6 +1519,10 @@ function App() {
     if (screenRef.current === 'send' && activeChannel?.readyState === 'open') {
       // Give the reliable DataChannel control message a moment to reach the
       // receiver before the signaling socket closes and announces a peer drop.
+      track('device_disconnected', {
+        role: screenRef.current,
+        pairing_session_id: pairingSessionIdRef.current,
+      })
       window.setTimeout(() => {
         if (socket && socket.readyState !== WebSocket.CLOSED) socket.close()
         closePeerConnection()
@@ -1657,6 +1698,11 @@ function App() {
       setError('')
     } catch {
       setError('Could not copy automatically. Select the text and copy it manually.')
+      posthog.captureException(new Error('Could not copy received text to clipboard'), {
+        source: 'clipboard',
+        status: 'failed',
+        message: 'Could not copy received text to clipboard.',
+      })
     }
   }
 
@@ -1885,6 +1931,12 @@ function App() {
       setError('The receiving device is no longer connected. Enter a new pairing code to continue.')
       setPairingStatus('Your previous transfer completed successfully. Connect to a new receiving session to send more files.')
       setSenderStep('connect')
+
+      posthog.captureException(new Error('The receiving device is no longer connected.'), {
+        source: 'webrtc',
+        status: 'failed',
+        message: 'The receiving device is no longer connected.',
+      })
       return
     }
 
@@ -1907,6 +1959,12 @@ function App() {
 
         setError('Received an invalid file-transfer message.')
 
+        posthog.captureException(new Error('Received an invalid file-transfer message.'), {
+          source: 'webrtc',
+          status: 'failed',
+          message: 'Received an invalid file-transfer message.',
+        })
+
         return
 
       }
@@ -1926,6 +1984,11 @@ function App() {
       if (message.type === 'text-share') {
         if (typeof message.id !== 'string' || typeof message.text !== 'string') {
           setError('Received an invalid text-sharing message.')
+          posthog.captureException(new Error('Received an invalid text-sharing message.'), {
+            source: 'webrtc',
+            status: 'failed',
+            message: 'Received an invalid text-sharing message.',
+          })
           return
         }
 
