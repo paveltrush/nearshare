@@ -738,8 +738,6 @@ function App() {
     setTransferStatus('')
 
     setTransferProgress(0)
-
-    setReceivedFiles([])
     setReceivedTexts([])
     setCopiedTextId(null)
 
@@ -1759,8 +1757,6 @@ function App() {
     setTransferStatus('')
 
     setTransferProgress(0)
-
-    setReceivedFiles([])
     setReceivedTexts([])
     setCopiedTextId(null)
     setTextToSend('')
@@ -2544,6 +2540,12 @@ function App() {
       })
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not prepare temporary storage for this file.')
+      try {
+        const root = await getOpfsRoot()
+        await root.removeEntry(incoming.storageName)
+      } catch {
+        // The OPFS entry may not have been created.
+      }
       setError(messageText)
       setTransferStatus('Could not start receiving the file.')
 
