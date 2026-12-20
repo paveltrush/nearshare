@@ -347,7 +347,7 @@ async function createIncomingStorageWriter(
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
         const store = tx.objectStore(FILES_STORE_NAME)
-        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\\uffff`))
+        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
         request.onsuccess = () => request.result.forEach((key) => store.delete(key))
         request.onerror = () => reject(request.error ?? new Error('Could not locate temporary file chunks'))
         tx.oncomplete = () => resolve()
@@ -394,7 +394,7 @@ async function deleteStoredIncomingFile(storageName: string): Promise<void> {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
         const store = tx.objectStore(FILES_STORE_NAME)
-        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\\uffff`))
+        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
         request.onsuccess = () => request.result.forEach((key) => store.delete(key))
         request.onerror = () => reject(request.error ?? new Error('Could not locate stored file chunks'))
         tx.oncomplete = () => resolve()
@@ -418,7 +418,7 @@ async function getStoredIncomingFile(storageName: string, name: string, mimeType
       const chunks = await new Promise<Blob[]>((resolve, reject) => {
         const tx = db.transaction(FILES_STORE_NAME, 'readonly')
         const request = tx.objectStore(FILES_STORE_NAME).getAll(
-          IDBKeyRange.bound(prefix, `${prefix}\\uffff`),
+          IDBKeyRange.bound(prefix, `${prefix}\uffff`),
         )
         request.onsuccess = () => resolve(request.result as Blob[])
         request.onerror = () => reject(request.error ?? new Error('Could not read stored file chunks'))
@@ -2631,7 +2631,7 @@ function App() {
       const channel = dataChannelRef.current
       if (!channel || channel.readyState !== 'open') {
         await writer.abort().catch(() => undefined)
-        await root.removeEntry(incoming.storageName).catch(() => undefined)
+        await deleteStoredIncomingFile(incoming.storageName).catch(() => undefined)
         throw new Error('The sending device disconnected before the file transfer started.')
       }
 
