@@ -1920,6 +1920,7 @@ function App() {
       for (const file of files) {
         const transferId = `file-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
+        const readyPromise = waitForTransferResponse(transferId, 'file-ready', 5 * 60_000)
         sendTransferControl(channel, {
           type: 'file-start',
           transferId,
@@ -1929,7 +1930,7 @@ function App() {
         })
 
         setTransferStatus(`Waiting for the receiver to choose where to save ${file.name}...`)
-        await waitForTransferResponse(transferId, 'file-ready', 5 * 60_000)
+        await readyPromise
 
         for (let offset = 0; offset < file.size;) {
           let batchBytes = 0
@@ -1950,17 +1951,18 @@ function App() {
             chunksInBatch += 1
           }
 
+          const acknowledgementPromise = waitForTransferResponse(
+            transferId,
+            'file-chunk-ack',
+            2 * 60_000,
+          )
           const expectedReceivedBytes = offset
           sendTransferControl(channel, {
             type: 'file-batch-end',
             transferId,
             expectedReceivedBytes,
           })
-          const acknowledgement = await waitForTransferResponse(
-            transferId,
-            'file-chunk-ack',
-            2 * 60_000,
-          )
+          const acknowledgement = await acknowledgementPromise
 
           if (acknowledgement.type !== 'file-chunk-ack' ||
               acknowledgement.receivedBytes !== expectedReceivedBytes) {
@@ -1971,8 +1973,9 @@ function App() {
           setTransferProgress(totalBytes === 0 ? 100 : Math.round((sentBytes / totalBytes) * 100))
         }
 
+        const completionPromise = waitForTransferResponse(transferId, 'file-complete', 5 * 60_000)
         sendTransferControl(channel, { type: 'file-end', transferId })
-        const completion = await waitForTransferResponse(transferId, 'file-complete', 5 * 60_000)
+        const completion = await completionPromise
         if (completion.type !== 'file-complete' || completion.receivedBytes !== file.size) {
           throw new Error('The receiving device could not confirm the completed file.')
         }
