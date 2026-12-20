@@ -47,21 +47,38 @@ type IncomingFile = {
   name: string
   size: number
   mimeType: string
+  storageName: string
   receivedBytes: number
 }
 
-type FileSystemWritableFileStreamLike = {
+type OpfsWritableFileStreamLike = {
   write(data: ArrayBuffer): Promise<void>
   close(): Promise<void>
   abort(): Promise<void>
 }
 
-type FileSystemFileHandleLike = {
-  createWritable(): Promise<FileSystemWritableFileStreamLike>
+type OpfsFileHandleLike = {
+  createWritable(): Promise<OpfsWritableFileStreamLike>
+  getFile(): Promise<File>
 }
 
-type WindowWithSaveFilePicker = Window & {
-  showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandleLike>
+type OpfsDirectoryHandleLike = {
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<OpfsFileHandleLike>
+  removeEntry(name: string): Promise<void>
+}
+
+type NavigatorWithOpfs = Navigator & {
+  storage: StorageManager & {
+    getDirectory?: () => Promise<OpfsDirectoryHandleLike>
+  }
+}
+
+type ReceivedFile = {
+  id: string
+  name: string
+  size: number
+  mimeType: string
+  storageName: string
 }
 
 type TransferResponse = Extract<
@@ -121,6 +138,7 @@ type SharedPayload = {
 }
 
 const SHARED_PAYLOAD_KEY = 'pending-share-payload'
+const RECEIVED_FILES_KEY = 'nearshare.received-files'
 
 type DiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error'
 type DiagnosticLogAttributes = Record<string, string | number | boolean | null>
@@ -296,6 +314,33 @@ async function clearPersistedFiles(): Promise<void> {
 }
 
 
+async function getOpfsRoot(): Promise<OpfsDirectoryHandleLike> {
+  const storage = (navigator as NavigatorWithOpfs).storage
+  if (typeof storage?.getDirectory !== 'function') {
+    throw new Error('This browser does not support the storage required for large-file transfers. Please update your browser.')
+  }
+  return storage.getDirectory()
+}
+
+function readReceivedFiles(): ReceivedFile[] {
+  try {
+    const raw = window.localStorage.getItem(RECEIVED_FILES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is ReceivedFile =>
+      Boolean(item) &&
+      typeof item.id === 'string' &&
+      typeof item.name === 'string' &&
+      typeof item.size === 'number' &&
+      typeof item.mimeType === 'string' &&
+      typeof item.storageName === 'string',
+    )
+  } catch {
+    return []
+  }
+}
+
 function App() {
   const [initialRecovery] = useState<SenderRecovery | null>(() => readSenderRecovery())
 
@@ -334,7 +379,7 @@ function App() {
 
   const [transferProgress, setTransferProgress] = useState(0)
 
-  const [receivedFiles, setReceivedFiles] = useState<string[]>([])
+  const [receivedFiles, setReceivedFiles] = useState<ReceivedFile[]>(() => readReceivedFiles())
   const [pendingIncomingFile, setPendingIncomingFile] = useState<IncomingFile | null>(null)
   const [receivedTexts, setReceivedTexts] = useState<ReceivedText[]>([])
   const [copiedTextId, setCopiedTextId] = useState<string | null>(null)
@@ -354,7 +399,7 @@ function App() {
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([])
 
   const incomingFileRef = useRef<IncomingFile | null>(null)
-  const incomingWriterRef = useRef<FileSystemWritableFileStreamLike | null>(null)
+  const incomingWriterRef = useRef<OpfsWritableFileStreamLike | null>(null)
 
   const transferBusyRef = useRef(false)
   const activeSenderCodeRef = useRef(initialRecovery?.code ?? '')
@@ -373,6 +418,14 @@ function App() {
   const senderStepRef = useRef(senderStep)
   screenRef.current = screen
   senderStepRef.current = senderStep
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECEIVED_FILES_KEY, JSON.stringify(receivedFiles))
+    } catch {
+      // OPFS remains the source of file data; metadata persistence is best-effort.
+    }
+  }, [receivedFiles])
 
   const logStep = (
     body: string,
@@ -830,10 +883,26 @@ function App() {
 
   function abortIncomingWriter() {
     const writer = incomingWriterRef.current
+    const incoming = incomingFileRef.current
     incomingWriterRef.current = null
     incomingFileRef.current = null
     setPendingIncomingFile(null)
-    if (writer) void writer.abort().catch(() => undefined)
+
+    const removePartialFile = async () => {
+      if (!incoming) return
+      try {
+        const root = await getOpfsRoot()
+        await root.removeEntry(incoming.storageName)
+      } catch {
+        // The partial entry may not have been created yet.
+      }
+    }
+
+    if (writer) {
+      void writer.abort().catch(() => undefined).then(removePartialFile)
+    } else {
+      void removePartialFile()
+    }
   }
 
   function closePeerConnection() {
@@ -2302,29 +2371,17 @@ function App() {
           name: sanitizeFileName(message.name),
           size: message.size,
           mimeType: message.mimeType || 'application/octet-stream',
+          storageName: `nearshare-${Date.now()}-${Math.random().toString(36).slice(2)}.part`,
           receivedBytes: 0,
         }
         incomingFileRef.current = incoming
         setPendingIncomingFile(incoming)
-        setTransferStatus(`Waiting for you to choose where to save ${incoming.name}...`)
+        setTransferStatus(`Incoming file: ${incoming.name}. Accept to start receiving.`)
         setTransferProgress(0)
-        logStep('file_transfer.incoming_file_waiting_for_save_location', 'info', {
+        logStep('file_transfer.incoming_file_waiting_for_acceptance', 'info', {
           file_size_bytes: incoming.size,
           mime_type: incoming.mimeType,
         })
-
-        if (typeof (window as WindowWithSaveFilePicker).showSaveFilePicker !== 'function') {
-          const messageText = 'This browser does not support the save dialog needed for large-file transfers. Please open NearShare in desktop Chrome or Edge.'
-          setError(messageText)
-          const channel = dataChannelRef.current
-          if (channel?.readyState === 'open') {
-            sendTransferControl(channel, {
-              type: 'file-error',
-              transferId: incoming.transferId,
-              message: messageText,
-            })
-          }
-        }
       } else if (message.type === 'file-end') {
         const incoming = incomingFileRef.current
         const writer = incomingWriterRef.current
@@ -2335,13 +2392,22 @@ function App() {
             throw new Error(`Received ${incoming.receivedBytes} of ${incoming.size} expected bytes.`)
           }
 
-          // Closing commits the browser-managed temporary write to the chosen file.
+          // Closing commits the completed file into the browser's origin-private storage.
           await writer.close()
           incomingWriterRef.current = null
           incomingFileRef.current = null
           setPendingIncomingFile(null)
-          setReceivedFiles((current) => [...current, incoming.name])
-          setTransferStatus(`Received ${incoming.name} successfully.`)
+          setReceivedFiles((current) => [
+            ...current,
+            {
+              id: incoming.transferId,
+              name: incoming.name,
+              size: incoming.size,
+              mimeType: incoming.mimeType,
+              storageName: incoming.storageName,
+            },
+          ])
+          setTransferStatus(`Received ${incoming.name}. It is ready to download.`)
           setTransferProgress(100)
 
           const channel = dataChannelRef.current
@@ -2359,6 +2425,12 @@ function App() {
         } catch (err) {
           const messageText = getErrorMessage(err, 'Could not finish writing the received file.')
           await writer.abort().catch(() => undefined)
+          try {
+            const root = await getOpfsRoot()
+            await root.removeEntry(incoming.storageName)
+          } catch {
+            // Ignore cleanup errors after a failed transfer.
+          }
           incomingWriterRef.current = null
           incomingFileRef.current = null
           setPendingIncomingFile(null)
@@ -2385,7 +2457,7 @@ function App() {
     const writer = incomingWriterRef.current
 
     if (!incoming || !writer) {
-      setError('Received file data before a save location was selected.')
+      setError('Received file data before temporary storage was ready.')
       return
     }
 
@@ -2409,6 +2481,12 @@ function App() {
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
       await writer.abort().catch(() => undefined)
+      try {
+        const root = await getOpfsRoot()
+        await root.removeEntry(incoming.storageName)
+      } catch {
+        // Ignore cleanup errors after a failed transfer.
+      }
       incomingWriterRef.current = null
       incomingFileRef.current = null
       setPendingIncomingFile(null)
@@ -2430,20 +2508,26 @@ function App() {
     const incoming = incomingFileRef.current
     if (!incoming || incomingWriterRef.current) return
 
-    const pickerWindow = window as WindowWithSaveFilePicker
-    if (typeof pickerWindow.showSaveFilePicker !== 'function') {
-      setError('Your browser does not support choosing a save location for large files. Please open NearShare in desktop Chrome or Edge.')
-      return
-    }
-
     try {
       setError('')
-      const fileHandle = await pickerWindow.showSaveFilePicker({ suggestedName: incoming.name })
+      const storage = (navigator as NavigatorWithOpfs).storage
+      const estimate = await storage.estimate()
+      if (
+        typeof estimate.quota === 'number' &&
+        typeof estimate.usage === 'number' &&
+        incoming.size > estimate.quota - estimate.usage
+      ) {
+        throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
+      }
+
+      const root = await getOpfsRoot()
+      const fileHandle = await root.getFileHandle(incoming.storageName, { create: true })
       const writer = await fileHandle.createWritable()
 
       const channel = dataChannelRef.current
       if (!channel || channel.readyState !== 'open') {
         await writer.abort().catch(() => undefined)
+        await root.removeEntry(incoming.storageName).catch(() => undefined)
         throw new Error('The sending device disconnected before the file transfer started.')
       }
 
@@ -2455,18 +2539,11 @@ function App() {
         type: 'file-ready',
         transferId: incoming.transferId,
       })
-      logStep('file_transfer.save_location_selected', 'info', {
+      logStep('file_transfer.opfs_storage_ready', 'info', {
         file_size_bytes: incoming.size,
       })
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setTransferStatus('Save cancelled. Choose a location to receive this file when you are ready.')
-        return
-      }
-      const messageText = getErrorMessage(err, 'Could not create the destination file.')
-      const writer = incomingWriterRef.current
-      incomingWriterRef.current = null
-      if (writer) await writer.abort().catch(() => undefined)
+      const messageText = getErrorMessage(err, 'Could not prepare temporary storage for this file.')
       setError(messageText)
       setTransferStatus('Could not start receiving the file.')
 
@@ -2480,6 +2557,53 @@ function App() {
       }
       incomingFileRef.current = null
       setPendingIncomingFile(null)
+    }
+  }
+
+  async function downloadReceivedFile(received: ReceivedFile) {
+    try {
+      const root = await getOpfsRoot()
+      const fileHandle = await root.getFileHandle(received.storageName)
+      const file = await fileHandle.getFile()
+      if (file.size !== received.size) {
+        throw new Error('The stored file size does not match the completed transfer.')
+      }
+
+      const url = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = received.name
+      link.style.display = 'none'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+
+      setError('')
+      setTransferStatus(`Download started for ${received.name}.`)
+      logStep('file_transfer.download_requested', 'info', {
+        file_size_bytes: received.size,
+        mime_type: received.mimeType,
+      })
+    } catch (err) {
+      const messageText = getErrorMessage(err, 'Could not prepare the file download.')
+      setError(messageText)
+      posthog.captureException(err instanceof Error ? err : new Error(messageText), {
+        source: 'file_storage',
+        action: 'download_received_file',
+        screen: screenRef.current,
+      })
+    }
+  }
+
+  async function removeReceivedFile(received: ReceivedFile) {
+    try {
+      const root = await getOpfsRoot()
+      await root.removeEntry(received.storageName)
+      setReceivedFiles((current) => current.filter((item) => item.id !== received.id))
+      setTransferStatus(`Removed ${received.name} from this browser.`)
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not remove the stored file.'))
     }
   }
 
@@ -3088,18 +3212,10 @@ function App() {
                   <strong>{pendingIncomingFile.name}</strong>
                   <span>{formatFileSize(pendingIncomingFile.size)}</span>
                 </div>
-                {typeof (window as WindowWithSaveFilePicker).showSaveFilePicker === 'function' ? (
-                  <>
-                    <p>Choose where to save this file. NearShare will write incoming chunks to the selected file as they arrive.</p>
-                    <button className="connect-button" onClick={() => void acceptIncomingFile()}>
-                      Accept and choose save location
-                    </button>
-                  </>
-                ) : (
-                  <p className="pairing-error">
-                    This browser does not support the save dialog needed for large-file transfers. Open NearShare in desktop Chrome or Edge to receive this file.
-                  </p>
-                )}
+                <p>NearShare will temporarily store this file in your browser, then let you download it when the transfer is complete.</p>
+                <button className="connect-button" onClick={() => void acceptIncomingFile()}>
+                  Accept and receive file
+                </button>
                 <button className="cancel-incoming-button" onClick={cancelIncomingFile}>Cancel transfer</button>
               </div>
             )}
@@ -3109,7 +3225,7 @@ function App() {
             {((peerJoined && dataChannelReady) || senderTemporarilyDisconnected) && (
               <div className="step-instruction">
                 <span className="step-instruction-icon">2</span>
-                <div><strong>Ready to receive</strong><p>Keep this page open. When a file arrives, choose where to save it. Shared text will appear below, where you can copy it.</p></div>
+                <div><strong>Ready to receive</strong><p>Keep this page open. Incoming files are stored temporarily in this browser and can be downloaded when complete. Shared text will appear below, where you can copy it.</p></div>
               </div>
             )}
 
@@ -3119,7 +3235,22 @@ function App() {
 
                 <h2>Received files</h2>
 
-                {receivedFiles.map((name, index) => <p className="pairing-status" key={`${name}-${index}`}>✓ {name}</p>)}
+                {receivedFiles.map((received) => (
+                  <div className="received-file-row" key={received.id}>
+                    <div className="received-file-details">
+                      <strong>{received.name}</strong>
+                      <span>{formatFileSize(received.size)}</span>
+                    </div>
+                    <div className="received-file-actions">
+                      <button className="received-file-download" onClick={() => void downloadReceivedFile(received)}>
+                        Download
+                      </button>
+                      <button className="received-file-remove" onClick={() => void removeReceivedFile(received)}>
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
 
               </div>
 
