@@ -578,3 +578,53 @@ h1 {
     padding: 22px 12px;
   }
 }
+
+.incoming-file-prompt {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #ffffff;
+  text-align: left;
+}
+
+.incoming-file-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.incoming-file-details strong {
+  overflow-wrap: anywhere;
+}
+
+.incoming-file-details span,
+.incoming-file-prompt p {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.incoming-file-prompt p {
+  margin: 0;
+}
+
+.cancel-incoming-button {
+  justify-self: center;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.cancel-incoming-button:hover {
+  background: #f1f5f9;
+  color: #b91c1c;
+}
