@@ -51,7 +51,7 @@ type IncomingFile = {
   receivedBytes: number
 }
 
-type OpfsWritableFileStreamLike = {
+type IncomingStorageWriter = {
   write(data: ArrayBuffer): Promise<void>
   close(): Promise<void>
   abort(): Promise<void>
@@ -98,8 +98,8 @@ const SIGNALING_URL = import.meta.env.DEV
   ? `ws://${window.location.hostname}:3001`
   : `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
 
-const CHUNK_SIZE = 64 * 1024
-const CHUNKS_PER_ACK = 8
+const CHUNK_SIZE = 32 * 1024
+const CHUNKS_PER_ACK = 4
 
 const RTC_CONFIG: RTCConfiguration = {
 
@@ -317,9 +317,122 @@ async function clearPersistedFiles(): Promise<void> {
 async function getOpfsRoot(): Promise<OpfsDirectoryHandleLike> {
   const storage = (navigator as NavigatorWithOpfs).storage
   if (typeof storage?.getDirectory !== 'function') {
-    throw new Error('This browser does not support the storage required for large-file transfers. Please update your browser.')
+    throw new Error('This browser does not support OPFS.')
   }
   return storage.getDirectory()
+}
+
+async function createIncomingStorageWriter(
+  storageName: string,
+): Promise<{ storageName: string; writer: IncomingStorageWriter }> {
+  try {
+    const root = await getOpfsRoot()
+    const handle = await root.getFileHandle(storageName, { create: true })
+    const writer = await handle.createWritable()
+    return {
+      storageName: `opfs:${storageName}`,
+      writer: {
+        write: (data) => writer.write(data),
+        close: () => writer.close(),
+        abort: () => writer.abort(),
+      },
+    }
+  } catch {
+    // Fall back to chunked IndexedDB storage on browsers without usable OPFS.
+    const db = await openFilesDatabase()
+    const prefix = `idb:${storageName}:`
+    let chunkIndex = 0
+    let closed = false
+    const removeChunks = async () => {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
+        const store = tx.objectStore(FILES_STORE_NAME)
+        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\\uffff`))
+        request.onsuccess = () => request.result.forEach((key) => store.delete(key))
+        request.onerror = () => reject(request.error ?? new Error('Could not locate temporary file chunks'))
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error ?? new Error('Could not remove temporary file chunks'))
+        tx.onabort = () => reject(tx.error ?? new Error('Removing temporary file chunks was aborted'))
+      })
+    }
+    return {
+      storageName: `idb:${storageName}`,
+      writer: {
+        write: async (data) => {
+          if (closed) throw new Error('Temporary file storage is already closed.')
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
+            tx.objectStore(FILES_STORE_NAME).put(
+              new Blob([data]),
+              `${prefix}${String(chunkIndex++).padStart(10, '0')}`,
+            )
+            tx.oncomplete = () => resolve()
+            tx.onerror = () => reject(tx.error ?? new Error('Could not store a file chunk in IndexedDB'))
+            tx.onabort = () => reject(tx.error ?? new Error('Storing a file chunk was aborted'))
+          })
+        },
+        close: async () => {
+          if (closed) return
+          closed = true
+          db.close()
+        },
+        abort: async () => {
+          if (closed) return
+          closed = true
+          try { await removeChunks() } finally { db.close() }
+        },
+      },
+    }
+  }
+}
+
+async function deleteStoredIncomingFile(storageName: string): Promise<void> {
+  if (storageName.startsWith('idb:')) {
+    const db = await openFilesDatabase()
+    try {
+      const prefix = `${storageName}:`
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
+        const store = tx.objectStore(FILES_STORE_NAME)
+        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\\uffff`))
+        request.onsuccess = () => request.result.forEach((key) => store.delete(key))
+        request.onerror = () => reject(request.error ?? new Error('Could not locate stored file chunks'))
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error ?? new Error('Could not remove stored file chunks'))
+        tx.onabort = () => reject(tx.error ?? new Error('Removing stored file chunks was aborted'))
+      })
+    } finally {
+      db.close()
+    }
+    return
+  }
+  const root = await getOpfsRoot()
+  await root.removeEntry(storageName.startsWith('opfs:') ? storageName.slice(5) : storageName)
+}
+
+async function getStoredIncomingFile(storageName: string, name: string, mimeType: string): Promise<File> {
+  if (storageName.startsWith('idb:')) {
+    const db = await openFilesDatabase()
+    try {
+      const prefix = `${storageName}:`
+      const chunks = await new Promise<Blob[]>((resolve, reject) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readonly')
+        const request = tx.objectStore(FILES_STORE_NAME).getAll(
+          IDBKeyRange.bound(prefix, `${prefix}\\uffff`),
+        )
+        request.onsuccess = () => resolve(request.result as Blob[])
+        request.onerror = () => reject(request.error ?? new Error('Could not read stored file chunks'))
+      })
+      return new File(chunks, name, { type: mimeType })
+    } finally {
+      db.close()
+    }
+  }
+  const root = await getOpfsRoot()
+  const actualName = storageName.startsWith('opfs:') ? storageName.slice(5) : storageName
+  const handle = await root.getFileHandle(actualName)
+  const file = await handle.getFile()
+  return new File([file], name, { type: mimeType })
 }
 
 function readReceivedFiles(): ReceivedFile[] {
@@ -399,7 +512,7 @@ function App() {
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([])
 
   const incomingFileRef = useRef<IncomingFile | null>(null)
-  const incomingWriterRef = useRef<OpfsWritableFileStreamLike | null>(null)
+  const incomingWriterRef = useRef<IncomingStorageWriter | null>(null)
 
   const transferBusyRef = useRef(false)
   const activeSenderCodeRef = useRef(initialRecovery?.code ?? '')
@@ -889,8 +1002,7 @@ function App() {
     const removePartialFile = async () => {
       if (!incoming) return
       try {
-        const root = await getOpfsRoot()
-        await root.removeEntry(incoming.storageName)
+        await deleteStoredIncomingFile(incoming.storageName)
       } catch {
         // The partial entry may not have been created yet.
       }
@@ -2327,6 +2439,11 @@ function App() {
           incoming.receivedBytes === message.expectedReceivedBytes &&
           channel?.readyState === 'open'
         ) {
+          setTransferProgress(
+            incoming.size === 0
+              ? 100
+              : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)),
+          )
           sendTransferControl(channel, {
             type: 'file-chunk-ack',
             transferId: incoming.transferId,
@@ -2422,8 +2539,7 @@ function App() {
           const messageText = getErrorMessage(err, 'Could not finish writing the received file.')
           await writer.abort().catch(() => undefined)
           try {
-            const root = await getOpfsRoot()
-            await root.removeEntry(incoming.storageName)
+            await deleteStoredIncomingFile(incoming.storageName)
           } catch {
             // Ignore cleanup errors after a failed transfer.
           }
@@ -2466,20 +2582,13 @@ function App() {
       await writer.write(buffer)
       incoming.receivedBytes += buffer.byteLength
 
-      setTransferProgress(
-        incoming.size === 0
-          ? 100
-          : Math.min(100, Math.round((incoming.receivedBytes / incoming.size) * 100)),
-      )
-
-      // The sender marks the end of each bounded batch. The message queue
-      // guarantees this acknowledgement runs after all writes in that batch.
+      // Progress is updated once per acknowledged batch, not once per chunk.
+      // The serialized message queue ensures every write in the batch has finished.
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
       await writer.abort().catch(() => undefined)
       try {
-        const root = await getOpfsRoot()
-        await root.removeEntry(incoming.storageName)
+        await deleteStoredIncomingFile(incoming.storageName)
       } catch {
         // Ignore cleanup errors after a failed transfer.
       }
@@ -2506,9 +2615,7 @@ function App() {
 
     try {
       setError('')
-      const root = await getOpfsRoot()
-      const storage = (navigator as NavigatorWithOpfs).storage
-      const estimate = await storage.estimate()
+      const estimate = await navigator.storage.estimate()
       if (
         typeof estimate.quota === 'number' &&
         typeof estimate.usage === 'number' &&
@@ -2517,8 +2624,9 @@ function App() {
         throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
       }
 
-      const fileHandle = await root.getFileHandle(incoming.storageName, { create: true })
-      const writer = await fileHandle.createWritable()
+      const prepared = await createIncomingStorageWriter(incoming.storageName)
+      incoming.storageName = prepared.storageName
+      const writer = prepared.writer
 
       const channel = dataChannelRef.current
       if (!channel || channel.readyState !== 'open') {
@@ -2541,8 +2649,7 @@ function App() {
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not prepare temporary storage for this file.')
       try {
-        const root = await getOpfsRoot()
-        await root.removeEntry(incoming.storageName)
+        await deleteStoredIncomingFile(incoming.storageName)
       } catch {
         // The OPFS entry may not have been created.
       }
@@ -2564,9 +2671,7 @@ function App() {
 
   async function downloadReceivedFile(received: ReceivedFile) {
     try {
-      const root = await getOpfsRoot()
-      const fileHandle = await root.getFileHandle(received.storageName)
-      const file = await fileHandle.getFile()
+      const file = await getStoredIncomingFile(received.storageName, received.name, received.mimeType)
       if (file.size !== received.size) {
         throw new Error('The stored file size does not match the completed transfer.')
       }
@@ -2602,8 +2707,7 @@ function App() {
 
   async function removeReceivedFile(received: ReceivedFile) {
     try {
-      const root = await getOpfsRoot()
-      await root.removeEntry(received.storageName)
+      await deleteStoredIncomingFile(received.storageName)
       setReceivedFiles((current) => current.filter((item) => item.id !== received.id))
       setTransferStatus(`Removed ${received.name} from this browser.`)
     } catch (err) {
@@ -2630,7 +2734,7 @@ function App() {
 
   function waitForDataChannelCapacity(channel: RTCDataChannel): Promise<void> {
 
-    const HIGH_WATER_MARK = 1024 * 1024
+    const HIGH_WATER_MARK = 256 * 1024
 
     if (channel.readyState !== 'open') {
 
