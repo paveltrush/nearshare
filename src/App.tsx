@@ -2816,6 +2816,79 @@ function App() {
 
     <div className="app">
       <style>{`
+        .device-preparation {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+          align-items: stretch;
+          gap: .85rem;
+          margin: 2rem 0 0;
+          padding: 1.1rem;
+          border: 1px solid #dce6df;
+          border-radius: 18px;
+          background: #fff;
+        }
+        .device-preparation-card {
+          display: flex;
+          min-width: 0;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: .45rem;
+          padding: .8rem;
+          border-radius: 12px;
+          background: #f7faf8;
+        }
+        .device-preparation-icon {
+          display: grid;
+          width: 42px;
+          height: 42px;
+          place-items: center;
+          border-radius: 12px;
+          background: #e3f1e8;
+          color: #237a57;
+          font-size: 1.35rem;
+        }
+        .device-preparation-card strong { font-size: .95rem; }
+        .device-preparation-card p { margin: 0; color: #64748b; font-size: .83rem; line-height: 1.5; }
+        .device-preparation-plus { display: grid; place-items: center; color: #64748b; font-size: 1.2rem; }
+        .send-switch-panel {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: .8rem;
+          margin-top: 1.4rem;
+          padding: 1rem;
+          border: 1px solid #e2e8f0;
+          border-radius: 14px;
+          background: #f8fafc;
+        }
+        .send-switch-panel p { margin: .2rem 0 0; color: #64748b; font-size: .85rem; line-height: 1.45; }
+        .send-switch-button {
+          min-height: 42px;
+          padding: .65rem .9rem;
+          border: 1px solid #cbd5e1;
+          border-radius: 10px;
+          background: #fff;
+          color: #334155;
+          font: inherit;
+          font-size: .85rem;
+          font-weight: 650;
+          cursor: pointer;
+        }
+        .send-switch-button:hover { border-color: #237a57; color: #195e42; }
+        .pairing-helper {
+          margin: .55rem 0 0;
+          color: #64748b;
+          font-size: .82rem;
+          line-height: 1.5;
+        }
+        @media (max-width: 600px) {
+          .device-preparation { grid-template-columns: 1fr; gap: .55rem; padding: .8rem; }
+          .device-preparation-card { display: grid; grid-template-columns: 42px minmax(0, 1fr); column-gap: .75rem; }
+          .device-preparation-icon { grid-row: 1 / span 2; }
+          .device-preparation-plus { min-height: 18px; transform: rotate(90deg); }
+          .send-switch-panel { align-items: stretch; flex-direction: column; }
+        }
         .how-it-works {
           width: min(100%, 980px);
           margin: clamp(2.75rem, 6vw, 4.5rem) auto 0;
@@ -2959,7 +3032,21 @@ function App() {
 
             <h1>Your files.<br /><span className="heading-accent">Your devices.</span></h1>
 
-            <p className="intro">Share files, links and text between your phone and computer. No accounts or app installation.</p>
+            <p className="intro">To share something, prepare two devices: one to send and one to receive. Choose what this device should do to get started.</p>
+
+            <div className="device-preparation" aria-label="Prepare two devices for sharing">
+              <div className="device-preparation-card">
+                <span className="device-preparation-icon" aria-hidden="true">↑</span>
+                <strong>Sending device</strong>
+                <p>Open NearShare here if this device has the files or text you want to share.</p>
+              </div>
+              <div className="device-preparation-plus" aria-hidden="true">↔</div>
+              <div className="device-preparation-card">
+                <span className="device-preparation-icon" aria-hidden="true">↓</span>
+                <strong>Receiving device</strong>
+                <p>Open NearShare on your second device to display a pairing code.</p>
+              </div>
+            </div>
 
             <div className="action-grid">
 
@@ -2969,9 +3056,9 @@ function App() {
 
                 <span className="action-title">Send files or text</span>
 
-                <span className="action-description">Share documents, links, notes or text with another device.</span>
+                <span className="action-description">This is the device that has the files. You'll enter the code shown on your receiving device.</span>
 
-                <span className="action-link">Start sharing →</span>
+                <span className="action-link">Continue to Send →</span>
 
               </button>
 
@@ -2981,9 +3068,9 @@ function App() {
 
                 <span className="action-title">Receive files or text</span>
 
-                <span className="action-description">Connect another device to receive files, links and text.</span>
+                <span className="action-description">Use this device to receive. NearShare will show a code for your sending device.</span>
 
-                <span className="action-link">Start receiving →</span>
+                <span className="action-link">Show pairing code →</span>
 
               </button>
 
@@ -3033,16 +3120,16 @@ function App() {
             {senderStep === 'connect' && (
               <>
                 {sharedContentNotice && <div className="peer-connected" role="status"><strong>Content received from Share</strong><p>{sharedContentNotice}</p></div>}
-                <h1>Connect to a device</h1>
-                <p className="intro">Enter the six-digit code displayed on the receiving device.</p>
+                <h1>Send from this device</h1>
+                <p className="intro">Keep this page open. Get the pairing code from your second device, then enter it below.</p>
 
                 <div className="step-instruction">
                   <span className="step-instruction-icon">1</span>
-                  <div><strong>On your receiving device</strong><p>Open NearShare, choose <b>Receive files or text</b>, and keep the screen with the pairing code open. Enter that code here.</p></div>
+                  <div><strong>First, prepare your receiving device</strong><p>On your second device, open <b>near-share.com</b>, choose <b>Receive files or text</b>, and leave that page open. It will display a six-digit code. The code comes from that receiving device — not this one.</p></div>
                 </div>
 
                 <div className="pairing-form">
-                  <label htmlFor="pairing-code">Pairing code</label>
+                  <label htmlFor="pairing-code">Enter the code shown on your receiving device</label>
                   <input
                     id="pairing-code"
                     className="pairing-code-input"
@@ -3064,6 +3151,11 @@ function App() {
                   >
                     Connect to device
                   </button>
+                </div>
+
+                <div className="send-switch-panel">
+                  <div><strong>Want to receive on this device instead?</strong><p>Switch this device to receiving mode to display its pairing code.</p></div>
+                  <button type="button" className="send-switch-button" onClick={() => openScreen('receive')}>Switch to Receive mode</button>
                 </div>
 
                 {pairingStatus && <p className="pairing-status" role="status">{pairingStatus}</p>}
