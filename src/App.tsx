@@ -3028,25 +3028,33 @@ function App() {
 
           <section className="home-screen">
 
-            <div className="eyebrow">SIMPLE. PRIVATE. DIRECT.</div>
+            <div className="eyebrow">SIMPLE DEVICE-TO-DEVICE SHARING</div>
 
-            <h1>Your files.<br /><span className="heading-accent">Your devices.</span></h1>
+            <h1>Share between<br /><span className="heading-accent">your devices.</span></h1>
 
-            <p className="intro">To share something, prepare two devices: one to send and one to receive. Choose what this device should do to get started.</p>
+            <p className="intro">You need two devices to get started: one to send and one to receive. Choose what you want this device to do.</p>
 
-            <div className="device-preparation" aria-label="Prepare two devices for sharing">
-              <div className="device-preparation-card">
-                <span className="device-preparation-icon" aria-hidden="true">↑</span>
-                <strong>Sending device</strong>
-                <p>Open NearShare here if this device has the files or text you want to share.</p>
+            <section className="prototype-device-setup" aria-labelledby="device-setup-title">
+              <h2 id="device-setup-title">Prepare both devices</h2>
+              <p className="prototype-device-setup-intro">Open NearShare on each device. You'll connect them with a six-digit pairing code.</p>
+              <div className="prototype-device-grid">
+                <article className="prototype-device-card">
+                  <div className="prototype-device-icon sender" aria-hidden="true">↑</div>
+                  <div>
+                    <strong>Device 1 · Sender</strong>
+                    <p>The device that has the files, photos, links or text you want to share.</p>
+                  </div>
+                </article>
+                <div className="prototype-device-connector" aria-hidden="true">↔</div>
+                <article className="prototype-device-card">
+                  <div className="prototype-device-icon receiver" aria-hidden="true">↓</div>
+                  <div>
+                    <strong>Device 2 · Receiver</strong>
+                    <p>The device where you want to receive the files or text. It will show the pairing code.</p>
+                  </div>
+                </article>
               </div>
-              <div className="device-preparation-plus" aria-hidden="true">↔</div>
-              <div className="device-preparation-card">
-                <span className="device-preparation-icon" aria-hidden="true">↓</span>
-                <strong>Receiving device</strong>
-                <p>Open NearShare on your second device to display a pairing code.</p>
-              </div>
-            </div>
+            </section>
 
             <div className="action-grid">
 
@@ -3120,16 +3128,20 @@ function App() {
             {senderStep === 'connect' && (
               <>
                 {sharedContentNotice && <div className="peer-connected" role="status"><strong>Content received from Share</strong><p>{sharedContentNotice}</p></div>}
-                <h1>Send from this device</h1>
-                <p className="intro">Keep this page open. Get the pairing code from your second device, then enter it below.</p>
+                <div className="eyebrow">SENDING DEVICE · STEP 1 OF 2</div>
+                <h1>Connect your devices</h1>
+                <p className="intro">Use your second device to receive. Keep this page open while you get its pairing code.</p>
 
-                <div className="step-instruction">
-                  <span className="step-instruction-icon">1</span>
-                  <div><strong>First, prepare your receiving device</strong><p>On your second device, open <b>near-share.com</b>, choose <b>Receive files or text</b>, and leave that page open. It will display a six-digit code. The code comes from that receiving device — not this one.</p></div>
+                <div className="prototype-instruction-card">
+                  <div className="prototype-instruction-icon" aria-hidden="true">📱</div>
+                  <div>
+                    <strong>On your receiving device</strong>
+                    <p>1. Open <b>near-share.com</b> on your second device.<br />2. Choose <b>Receive files or text</b>.<br />3. A six-digit pairing code will appear on that screen.</p>
+                  </div>
                 </div>
 
-                <div className="pairing-form">
-                  <label htmlFor="pairing-code">Enter the code shown on your receiving device</label>
+                <div className="prototype-code-entry">
+                  <label htmlFor="pairing-code">Enter the code displayed on your receiving device</label>
                   <input
                     id="pairing-code"
                     className="pairing-code-input"
@@ -3153,8 +3165,11 @@ function App() {
                   </button>
                 </div>
 
-                <div className="send-switch-panel">
-                  <div><strong>Want to receive on this device instead?</strong><p>Switch this device to receiving mode to display its pairing code.</p></div>
+                <div className="prototype-switch-card">
+                  <div>
+                    <strong>Want to receive on this device instead?</strong>
+                    <p>Switch this device to receiving mode and show its pairing code.</p>
+                  </div>
                   <button type="button" className="send-switch-button" onClick={() => openScreen('receive')}>Switch to Receive mode</button>
                 </div>
 
@@ -3359,20 +3374,23 @@ function App() {
 
             <button className="back-button" onClick={() => openScreen('home')}>← Back</button>
 
-            <div className="eyebrow">READY TO RECEIVE</div>
+            <div className="eyebrow">RECEIVING DEVICE · STEP 1 OF 2</div>
 
-            <h1>Connect a device</h1>
+            <h1>Ready to receive?</h1>
 
-            <p className="intro">Enter this code on the device you want to send files from.</p>
+            <p className="intro">Keep this page open. Your other device needs the pairing code below to connect to you.</p>
 
-            <div className="step-instruction">
-              <span className="step-instruction-icon">1</span>
-              <div><strong>Share this code with the sending device</strong><p>Open NearShare on your other device, choose <b>Send files</b>, and enter the six-digit code below. Keep this page open while connecting and receiving files.</p></div>
+            <div className="prototype-instruction-card">
+              <div className="prototype-instruction-icon" aria-hidden="true">💻</div>
+              <div>
+                <strong>On your sending device</strong>
+                <p>1. Open <b>near-share.com</b> on your other device.<br />2. Choose <b>Send files or text</b>.<br />3. Enter the six-digit code shown below.</p>
+              </div>
             </div>
 
             <div className="pairing-code-card">
 
-              <span className="pairing-code-label">YOUR PAIRING CODE</span>
+              <span className="pairing-code-label">ENTER THIS CODE ON YOUR SENDING DEVICE</span>
 
               <div className="pairing-code">{pairingCode || '------'}</div>
 
