@@ -3140,7 +3140,7 @@ function App() {
                   </div>
                 </div>
 
-                <div className="prototype-code-entry">
+                <div className="prototype-code-entry pairing-form">
                   <label htmlFor="pairing-code">Enter the code displayed on your receiving device</label>
                   <input
                     id="pairing-code"
