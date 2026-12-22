@@ -3026,63 +3026,41 @@ function App() {
 
         {screen === 'home' && (
 
-          <section className="home-screen">
+          <section className="home-screen ns-home">
 
-            <div className="eyebrow">SIMPLE DEVICE-TO-DEVICE SHARING</div>
+            <h1 className="ns-title">Share between your devices</h1>
 
-            <h1>Share between<br /><span className="heading-accent">your devices.</span></h1>
+            <p className="ns-subtitle">Send files and text directly between your phone and computer.</p>
 
-            <p className="intro">You need two devices to get started: one to send and one to receive. Choose what you want this device to do.</p>
-
-            <section className="prototype-device-setup" aria-labelledby="device-setup-title">
-              <h2 id="device-setup-title">Prepare both devices</h2>
-              <p className="prototype-device-setup-intro">Open NearShare on each device. You'll connect them with a six-digit pairing code.</p>
-              <div className="prototype-device-grid">
-                <article className="prototype-device-card">
-                  <div className="prototype-device-icon sender" aria-hidden="true">↑</div>
-                  <div>
-                    <strong>Device 1 · Sender</strong>
-                    <p>The device that has the files, photos, links or text you want to share.</p>
-                  </div>
+            <section className="ns-panel" aria-labelledby="device-setup-title">
+              <h2 id="device-setup-title">You need two devices</h2>
+              <div className="ns-device-grid">
+                <article className="ns-device-card">
+                  <LaptopIcon />
+                  <strong>Device 1</strong>
+                  <span className="ns-badge">Sender</span>
+                  <p>The device that has the files you want to share.</p>
                 </article>
-                <div className="prototype-device-connector" aria-hidden="true">↔</div>
-                <article className="prototype-device-card">
-                  <div className="prototype-device-icon receiver" aria-hidden="true">↓</div>
-                  <div>
-                    <strong>Device 2 · Receiver</strong>
-                    <p>The device where you want to receive the files or text. It will show the pairing code.</p>
-                  </div>
+                <article className="ns-device-card">
+                  <PhoneIcon />
+                  <strong>Device 2</strong>
+                  <span className="ns-badge receiver">Receiver</span>
+                  <p>The device where you want to receive the files.</p>
                 </article>
               </div>
+              <p className="ns-pair-note"><SwitchIcon /> Connect both devices with a pairing code</p>
             </section>
 
-            <div className="action-grid">
+            <h2 className="ns-section-title">What do you want to do on this device?</h2>
+            <p className="ns-section-text">Choose the role for the device you're using right now.</p>
 
-              <button className="action-card" onClick={() => openScreen('send')}>
-
-                <span className="action-icon send-icon" aria-hidden="true">↑</span>
-
-                <span className="action-title">Send files or text</span>
-
-                <span className="action-description">This is the device that has the files. You'll enter the code shown on your receiving device.</span>
-
-                <span className="action-link">Continue to Send →</span>
-
-              </button>
-
-              <button className="action-card" onClick={() => openScreen('receive')}>
-
-                <span className="action-icon receive-icon" aria-hidden="true">↓</span>
-
-                <span className="action-title">Receive files or text</span>
-
-                <span className="action-description">Use this device to receive. NearShare will show a code for your sending device.</span>
-
-                <span className="action-link">Show pairing code →</span>
-
-              </button>
-
-            </div>
+            <button className="ns-primary-button" onClick={() => openScreen('send')}>
+              <SendIcon /> Send files or text
+            </button>
+            <button className="ns-secondary-button" onClick={() => openScreen('receive')}>
+              <DownloadIcon /> Receive files or text
+            </button>
+            <p className="ns-hint">You can change the device's role at any time.</p>
 
             <section className="how-it-works" aria-labelledby="how-it-works-title">
               <h2 className="how-it-works-heading" id="how-it-works-title">How NearShare works</h2>
@@ -3118,30 +3096,37 @@ function App() {
 
 
         {screen === 'send' && (
-          <section className="sub-screen">
+          <section className={`sub-screen${senderStep === 'connect' ? ' ns-screen' : ''}`}>
             <button className="back-button" onClick={() => openScreen('home')}>← Back</button>
 
-            <div className="eyebrow">
-              {senderStep === 'connect' ? 'STEP 1 OF 3' : senderStep === 'files' ? 'STEP 2 OF 3' : 'STEP 3 OF 3'}
-            </div>
+            {senderStep !== 'connect' && (
+              <div className="eyebrow">
+                {senderStep === 'files' ? 'STEP 2 OF 3' : 'STEP 3 OF 3'}
+              </div>
+            )}
 
             {senderStep === 'connect' && (
               <>
                 {sharedContentNotice && <div className="peer-connected" role="status"><strong>Content received from Share</strong><p>{sharedContentNotice}</p></div>}
-                <div className="eyebrow">SENDING DEVICE · STEP 1 OF 2</div>
-                <h1>Connect your devices</h1>
-                <p className="intro">Use your second device to receive. Keep this page open while you get its pairing code.</p>
+                <div className="ns-meta">
+                  <span className="ns-badge label">Sending device</span>
+                  <span>Step 1 of 2</span>
+                </div>
+                <h1 className="ns-heading">Connect to your other device</h1>
+                <p className="intro">First, open NearShare on the device where you want to receive your files.</p>
 
-                <div className="prototype-instruction-card">
-                  <div className="prototype-instruction-icon" aria-hidden="true">📱</div>
-                  <div>
-                    <strong>On your receiving device</strong>
-                    <p>1. Open <b>near-share.com</b> on your second device.<br />2. Choose <b>Receive files or text</b>.<br />3. A six-digit pairing code will appear on that screen.</p>
-                  </div>
+                <div className="ns-card">
+                  <h2 className="ns-card-title"><PhoneIcon /> On your receiving device</h2>
+                  <ol className="ns-steps">
+                    <li>Open <b>near-share.com</b> on your second device.</li>
+                    <li>Choose <b>Receive files or text</b>.</li>
+                    <li>You'll see a 6-digit pairing code on that device.</li>
+                  </ol>
                 </div>
 
-                <div className="prototype-code-entry pairing-form">
-                  <label htmlFor="pairing-code">Enter the code displayed on your receiving device</label>
+                <div className="ns-code-form">
+                  <label htmlFor="pairing-code">Enter the code from your other device</label>
+                  <p className="ns-section-text" id="pairing-code-help">The code is displayed on the receiving device. It is not generated on this screen.</p>
                   <input
                     id="pairing-code"
                     className="pairing-code-input"
@@ -3150,6 +3135,7 @@ function App() {
                     autoComplete="one-time-code"
                     maxLength={6}
                     placeholder="Enter 6-digit code"
+                    aria-describedby="pairing-code-help"
                     value={enteredCode}
                     onChange={(event) => {
                       setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))
@@ -3157,20 +3143,12 @@ function App() {
                     }}
                   />
                   <button
-                    className="connect-button"
+                    className="ns-primary-button"
                     onClick={connectToCode}
                     disabled={enteredCode.length !== 6 || connectionStatus === 'Connecting...'}
                   >
-                    Connect to device
+                    Connect devices
                   </button>
-                </div>
-
-                <div className="prototype-switch-card">
-                  <div>
-                    <strong>Want to receive on this device instead?</strong>
-                    <p>Switch this device to receiving mode and show its pairing code.</p>
-                  </div>
-                  <button type="button" className="send-switch-button" onClick={() => openScreen('receive')}>Switch to Receive mode</button>
                 </div>
 
                 {pairingStatus && <p className="pairing-status" role="status">{pairingStatus}</p>}
@@ -3178,8 +3156,16 @@ function App() {
                   <p className="pairing-status">Establishing secure direct connection...</p>
                 )}
                 {error && <p className="pairing-error" role="alert">{error}</p>}
+
+                <div className="ns-switch">
+                  <p>Want to receive files on this device instead?</p>
+                  <button type="button" className="ns-secondary-button" onClick={() => openScreen('receive')}>
+                    <SwitchIcon /> Switch to receiving mode
+                  </button>
+                </div>
               </>
             )}
+
 
             {senderStep === 'files' && (
               <>
@@ -3370,39 +3356,40 @@ function App() {
 
         {screen === 'receive' && (
 
-          <section className="sub-screen receive-screen">
+          <section className="sub-screen ns-screen receive-screen">
 
             <button className="back-button" onClick={() => openScreen('home')}>← Back</button>
 
-            <div className="eyebrow">RECEIVING DEVICE · STEP 1 OF 2</div>
-
-            <h1>Ready to receive?</h1>
-
-            <p className="intro">Keep this page open. Your other device needs the pairing code below to connect to you.</p>
-
-            <div className="prototype-instruction-card">
-              <div className="prototype-instruction-icon" aria-hidden="true">💻</div>
-              <div>
-                <strong>On your sending device</strong>
-                <p>1. Open <b>near-share.com</b> on your other device.<br />2. Choose <b>Send files or text</b>.<br />3. Enter the six-digit code shown below.</p>
-              </div>
+            <div className="ns-meta">
+              <span className="ns-badge receiver label">Receiving device</span>
             </div>
 
-            <div className="pairing-code-card">
+            <h1 className="ns-heading">Ready to receive?</h1>
 
-              <span className="pairing-code-label">ENTER THIS CODE ON YOUR SENDING DEVICE</span>
+            <p className="intro">Keep this page open. Use the code below on your other device to connect.</p>
 
-              <div className="pairing-code">{pairingCode || '------'}</div>
-
-              <p>
+            <div className="ns-code-block">
+              <LaptopIcon />
+              <strong>On your other device</strong>
+              <p>Open NearShare, choose Send files or text, and enter this code.</p>
+              <div className="ns-code" aria-label="Pairing code">
+                {pairingCode ? `${pairingCode.slice(0, 3)} ${pairingCode.slice(3)}` : '--- ---'}
+              </div>
+              <span className="ns-badge">
                 {peerJoined
-                  ? 'Pairing code used. Your devices are connected.'
+                  ? 'Pairing code used'
                   : codeExpiresAt === null
                     ? 'Preparing your pairing code...'
-                    : `Code expires in ${formatCountdown(codeSecondsLeft)}.`}
-              </p>
-
+                    : `Code expires in ${formatCountdown(codeSecondsLeft)}`}
+              </span>
             </div>
+
+            {!peerJoined && !senderTemporarilyDisconnected && (
+              <div className="ns-card ns-info">
+                <h2 className="ns-card-title"><InfoIcon /> What happens next?</h2>
+                <p>Once the other device enters this code, the devices will connect and you'll be ready to receive files or text.</p>
+              </div>
+            )}
 
             <div className="waiting-indicator"><span className="status-dot" />{pairingStatus || 'Connecting to signaling server...'}</div>
 
@@ -3494,7 +3481,11 @@ function App() {
               </div>
             )}
 
-            <button className="connect-button" onClick={() => openScreen('home')}>Disconnect</button>
+            <button className="ns-secondary-button" onClick={() => openScreen('send')}>
+              <SwitchIcon /> Switch to sending mode
+            </button>
+
+            {peerJoined && <button className="disconnect-button" onClick={() => openScreen('home')}>Disconnect</button>}
 
           </section>
 
@@ -3512,7 +3503,56 @@ function App() {
 
 }
 
+function LaptopIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="5" width="16" height="11" rx="1.5" />
+      <path d="M2 19h20" />
+    </svg>
+  )
+}
 
+function PhoneIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="7" y="2.5" width="10" height="19" rx="2" />
+      <path d="M11 18.5h2" />
+    </svg>
+  )
+}
+
+function SendIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />
+    </svg>
+  )
+}
+
+function DownloadIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3v12m0 0-4-4m4 4 4-4M4 20h16" />
+    </svg>
+  )
+}
+
+function SwitchIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8h14m0 0-3-3m3 3-3 3M20 16H6m0 0 3-3m-3 3 3 3" />
+    </svg>
+  )
+}
+
+function InfoIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </svg>
+  )
+}
 
 function WorkflowIllustration({ kind }: { kind: 'connect' | 'choose' | 'transfer' }) {
   if (kind === 'connect') {

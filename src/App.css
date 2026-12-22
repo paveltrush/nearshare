@@ -706,153 +706,366 @@ h1 {
 }
 
 
-/* Clear two-device onboarding flow */
-.prototype-device-setup {
-  margin-top: 2rem;
-  padding: 1.35rem;
-  border: 1px solid #dce6df;
-  border-radius: 18px;
-  background: #f8faf9;
+/* Compact home / pairing screens */
+.ns-icon {
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
-.prototype-device-setup h2 {
-  margin: 0;
-  font-family: 'Manrope', sans-serif;
-  font-size: 1.15rem;
-  letter-spacing: -.3px;
-}
-.prototype-device-setup-intro {
-  margin: .35rem 0 1rem;
-  color: var(--color-muted);
-  font-size: .9rem;
-  line-height: 1.55;
-}
-.prototype-device-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: stretch;
-  gap: .75rem;
-}
-.prototype-device-card {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: .8rem;
-  padding: 1rem;
-  border: 1px solid #e2e8e0;
-  border-radius: 13px;
-  background: #fff;
-}
-.prototype-device-card strong,
-.prototype-instruction-card strong,
-.prototype-switch-card strong {
-  display: block;
-  color: var(--color-text);
-  font-size: .92rem;
-  line-height: 1.4;
-}
-.prototype-device-card p,
-.prototype-instruction-card p,
-.prototype-switch-card p {
-  margin: .3rem 0 0;
-  color: var(--color-muted);
-  font-size: .83rem;
-  line-height: 1.55;
-}
-.prototype-device-icon,
-.prototype-instruction-icon {
-  display: grid;
-  flex: 0 0 42px;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border-radius: 12px;
-  background: #e3f1e8;
-  color: #237a57;
-  font-size: 1.35rem;
-}
-.prototype-device-icon.receiver {
-  background: #e8edfb;
-  color: #4e65ad;
-}
-.prototype-device-connector {
-  display: grid;
-  place-items: center;
-  color: var(--color-primary);
-  font-size: 1.35rem;
-}
-.prototype-instruction-card {
-  display: flex;
-  align-items: flex-start;
-  gap: .9rem;
-  margin: 1.4rem 0 1.1rem;
-  padding: 1rem;
-  border: 1px solid #dbeafe;
-  border-radius: 14px;
-  background: #f8fbff;
+
+.home-screen.ns-home,
+.sub-screen.ns-screen {
+  max-width: 580px;
+  padding: 44px 0 56px;
   text-align: left;
 }
-.prototype-instruction-icon {
-  background: #e4edff;
-  color: #3156a5;
+
+.home-screen.ns-home {
+  text-align: center;
 }
-.prototype-code-entry {
-  padding: 1.15rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 15px;
-  background: #fff;
+
+.ns-home h1.ns-title {
+  font-size: clamp(26px, 5vw, 34px);
+  letter-spacing: -1.2px;
 }
-.prototype-code-entry .pairing-form {
-  margin: .8rem 0 0;
+
+.ns-subtitle {
+  max-width: 440px;
+  margin: 12px auto 0;
+  color: var(--color-muted);
+  font-size: 15px;
+  line-height: 1.6;
 }
-.prototype-code-entry .pairing-form label {
+
+.ns-panel {
+  margin-top: 28px;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface);
+  text-align: left;
+}
+
+.ns-panel h2,
+.ns-section-title {
+  margin: 0;
+  font-family: 'Manrope', sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+}
+
+.ns-device-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.ns-device-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 14px;
+  border-radius: 14px;
+  background: #f4f7f4;
+  text-align: center;
+}
+
+.ns-device-card > .ns-icon {
+  font-size: 30px;
+  color: var(--color-text);
+}
+
+.ns-device-card strong {
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+}
+
+.ns-device-card p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
   line-height: 1.5;
 }
-.prototype-switch-card {
+
+.ns-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e0f0e5;
+  color: var(--color-primary-dark);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ns-badge.receiver {
+  background: #e5eaf9;
+  color: #3f539a;
+}
+
+.ns-badge.label {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ns-pair-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px 0 0;
+  color: var(--color-muted);
+  font-size: 12.5px;
+}
+
+.ns-pair-note .ns-icon {
+  font-size: 16px;
+  color: var(--color-primary);
+}
+
+.ns-section-title {
+  margin-top: 30px;
+  text-align: left;
+}
+
+.ns-section-text {
+  margin: 6px 0 16px;
+  color: var(--color-muted);
+  font-size: 14px;
+  text-align: left;
+}
+
+.ns-primary-button,
+.ns-secondary-button {
+  display: flex;
+  width: 100%;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.ns-primary-button {
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.ns-primary-button:hover:not(:disabled) {
+  background: var(--color-primary-dark);
+}
+
+.ns-primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ns-secondary-button {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.ns-secondary-button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary-dark);
+}
+
+.ns-primary-button + .ns-secondary-button {
+  margin-top: 10px;
+}
+
+.ns-hint {
+  margin: 16px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ns-home .how-it-works {
+  text-align: left;
+}
+
+.ns-screen .back-button {
+  margin-bottom: 22px;
+}
+
+.ns-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1.1rem;
-  padding: 1rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  background: #f8fafc;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.sub-screen h1.ns-heading {
+  font-size: clamp(26px, 5vw, 32px);
+  letter-spacing: -1px;
+}
+
+.ns-screen .intro {
+  max-width: none;
+  margin-top: 12px;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.ns-card {
+  margin-top: 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
   text-align: left;
 }
-.prototype-switch-card .send-switch-button {
-  flex: 0 0 auto;
+
+.ns-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
 }
-.receive-screen .prototype-instruction-card {
-  margin-top: 1.25rem;
+
+.ns-card-title .ns-icon {
+  font-size: 18px;
+  color: var(--color-primary);
 }
-.receive-screen .pairing-code-card {
-  margin-top: 1rem;
-  border-color: #cfe3d5;
-  background: #f8fcf9;
+
+.ns-steps {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 2;
 }
-.receive-screen .pairing-code-label {
-  color: #237a57;
-  line-height: 1.5;
+
+.ns-code-form {
+  margin-top: 28px;
+  text-align: left;
 }
-@media (max-width: 700px) {
-  .prototype-device-grid {
-    grid-template-columns: 1fr;
-    gap: .55rem;
-  }
-  .prototype-device-connector {
-    min-height: 18px;
-    transform: rotate(90deg);
-  }
+
+.ns-code-form label {
+  display: block;
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+  font-weight: 800;
 }
+
+.ns-code-form .ns-section-text {
+  margin: 6px 0 12px;
+  font-size: 12.5px;
+}
+
+.ns-code-form .pairing-code-input {
+  display: block;
+  margin-bottom: 12px;
+  border-color: var(--color-border);
+  border-radius: 999px;
+  font-size: 15px;
+  letter-spacing: 0.1em;
+}
+
+.ns-code-form .pairing-code-input:focus {
+  outline-color: var(--color-primary);
+}
+
+.ns-switch {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-border);
+  text-align: center;
+}
+
+.ns-switch p {
+  margin: 0 0 10px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.ns-code-block {
+  margin-top: 26px;
+  text-align: center;
+}
+
+.ns-code-block > .ns-icon {
+  font-size: 30px;
+}
+
+.ns-code-block strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 15px;
+}
+
+.ns-code-block p {
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.ns-code {
+  margin: 14px 0 10px;
+  color: var(--color-primary);
+  font-family: 'Manrope', sans-serif;
+  font-size: clamp(36px, 10vw, 46px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.ns-code-block .ns-badge {
+  margin-top: 0;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ns-info {
+  background: #f8faf8;
+}
+
+.ns-info p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ns-screen .ns-secondary-button {
+  margin-top: 16px;
+}
+
+.ns-screen .waiting-indicator {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+
 @media (max-width: 600px) {
-  .prototype-device-setup {
-    padding: .9rem;
+  .home-screen.ns-home,
+  .sub-screen.ns-screen {
+    padding-top: 28px;
   }
-  .prototype-device-card {
-    padding: .8rem;
-  }
-  .prototype-switch-card {
-    align-items: stretch;
-    flex-direction: column;
+
+  .ns-device-grid {
+    grid-template-columns: 1fr;
   }
 }
