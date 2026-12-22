@@ -857,6 +857,11 @@ function App() {
     setReceivedTexts([])
     setCopiedTextId(null)
 
+    // A new receiving session must not show files from earlier sessions.
+    const staleFiles = readReceivedFiles()
+    setReceivedFiles([])
+    void Promise.allSettled(staleFiles.map((file) => deleteStoredIncomingFile(file.storageName)))
+
 
 
     logStep('receiver.websocket.connect_started')
