@@ -32,6 +32,7 @@ export type AnalyticsEvent =
   | 'device_connected'
   | 'device_disconnected'
   | 'file_selected'
+  | 'file_picker_opened'
   | 'text_share_started'
   | 'transfer_started'
   | 'file_transfer_completed'

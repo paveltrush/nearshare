@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
 import { track, trackError } from './analytics/posthog'
@@ -1946,6 +1946,11 @@ function App() {
 
   function openFilePicker() {
     logStep('file_picker.open_requested', 'info', {
+      session_active: sessionActiveRef.current,
+      data_channel_state: dataChannelRef.current?.readyState ?? 'missing',
+    })
+
+    track('file_picker_opened', {
       session_active: sessionActiveRef.current,
       data_channel_state: dataChannelRef.current?.readyState ?? 'missing',
     })
