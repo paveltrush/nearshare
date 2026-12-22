@@ -3087,6 +3087,35 @@ function App() {
               </div>
             </section>
 
+            <section className="audience" aria-labelledby="audience-title">
+              <div className="audience-intro">
+                <h2 id="audience-title">Who can use NearShare?</h2>
+                <p>NearShare is designed for anyone who needs a simple way to transfer files between their devices.</p>
+              </div>
+              <div className="audience-grid">
+                <article className="audience-card">
+                  <span className="audience-icon green"><DevicesIcon /></span>
+                  <h3>iPhone and Windows users</h3>
+                  <p>Move photos, videos, documents and links between different ecosystems.</p>
+                </article>
+                <article className="audience-card">
+                  <span className="audience-icon indigo"><PaletteIcon /></span>
+                  <h3>Creators, designers and developers</h3>
+                  <p>Transfer project assets, screenshots and code snippets.</p>
+                </article>
+                <article className="audience-card">
+                  <span className="audience-icon green"><ShopIcon /></span>
+                  <h3>Shops and client-facing businesses</h3>
+                  <p>Receive customer files at print shops, repair counters and service desks.</p>
+                </article>
+                <article className="audience-card">
+                  <span className="audience-icon amber"><PeopleIcon /></span>
+                  <h3>People using shared or borrowed computers</h3>
+                  <p>Get and share documents without signing into personal accounts.</p>
+                </article>
+              </div>
+            </section>
+
             <div className="privacy-note"><span aria-hidden="true">◇</span><span>Designed for direct transfers between your devices.</span></div>
 
           </section>
@@ -3508,6 +3537,43 @@ function LaptopIcon() {
     <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="4" y="5" width="16" height="11" rx="1.5" />
       <path d="M2 19h20" />
+    </svg>
+  )
+}
+
+function DevicesIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2.5" y="6" width="7" height="13" rx="1.5" />
+      <path d="M5.5 16.5h1M9.5 9.5H20a1 1 0 0 1 1 1V17a1 1 0 0 1-1 1h-7.5M12.5 21h8.5" />
+    </svg>
+  )
+}
+
+function PaletteIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3a9 9 0 0 0 0 18c1.4 0 2-1 1.5-2.2-.5-1.2.2-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5z" />
+      <path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01" />
+    </svg>
+  )
+}
+
+function ShopIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 9.5 5.5 4h13L20 9.5M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12.5V20h13v-7.5M10 20v-4.5h4V20" />
+    </svg>
+  )
+}
+
+function PeopleIcon() {
+  return (
+    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="8" r="3" />
+      <circle cx="5.5" cy="10" r="2.2" />
+      <circle cx="18.5" cy="10" r="2.2" />
+      <path d="M6.5 19v-1.5A3.5 3.5 0 0 1 10 14h4a3.5 3.5 0 0 1 3.5 3.5V19M1.5 18.5V17a2.7 2.7 0 0 1 2.7-2.7M22.5 18.5V17a2.7 2.7 0 0 0-2.7-2.7" />
     </svg>
   )
 }
