@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 
 import './App.css'
-import { track, trackError } from './analytics/posthog'
+import { track} from './analytics/posthog'
 import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 import ExitSurvey from './survey/ExitSurvey'
