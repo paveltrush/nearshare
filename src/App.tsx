@@ -1805,6 +1805,25 @@ function App() {
   }
 
 
+  function startNewConnection() {
+    clearSenderRecovery()
+    sessionActiveRef.current = false
+    activeSenderCodeRef.current = ''
+    recoveryAttemptRef.current = false
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+    const socket = socketRef.current
+    socketRef.current = null
+    if (socket) socket.close()
+    closePeerConnection()
+    setEnteredCode('')
+    setError('Enter a new pairing code from the receiving device to continue.')
+    setSenderStep('connect')
+  }
+
+
   function disconnect() {
     logStep('session.disconnect_requested', 'info', { intentional: true })
 
@@ -3235,30 +3254,11 @@ function App() {
                     <p>NearShare is trying to reconnect to the same receiving session. Keep both devices open.</p>
                   </div>
                 ) : (
-                  <div className="pairing-error" role="alert">
+                  <div className="connection-lost" role="alert">
                     <strong>Connection lost</strong>
                     <p>The receiving device is no longer connected. You can retry automatically while the recovery window is active, or enter a new pairing code.</p>
-                    <button
-                      className="back-button"
-                      onClick={() => {
-                        clearSenderRecovery()
-                        sessionActiveRef.current = false
-                        activeSenderCodeRef.current = ''
-                        recoveryAttemptRef.current = false
-                        if (retryTimerRef.current !== null) {
-                          window.clearTimeout(retryTimerRef.current)
-                          retryTimerRef.current = null
-                        }
-                        const socket = socketRef.current
-                        socketRef.current = null
-                        if (socket) socket.close()
-                        closePeerConnection()
-                        setEnteredCode('')
-                        setError('Enter a new pairing code from the receiving device to continue.')
-                        setSenderStep('connect')
-                      }}
-                    >
-                      Reconnect
+                    <button type="button" className="ns-primary-button" onClick={startNewConnection}>
+                      <SwitchIcon /> Create new connection
                     </button>
                   </div>
                 )}
