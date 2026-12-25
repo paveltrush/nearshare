@@ -34,6 +34,7 @@ export type AnalyticsEvent =
   | 'file_selected'
   | 'file_picker_opened'
   | 'text_share_started'
+  | 'file_accepted_by_user'
   | 'transfer_started'
   | 'file_transfer_completed'
   | 'text_transfer_completed'
@@ -41,6 +42,7 @@ export type AnalyticsEvent =
   | 'exit_survey_shown'
   | 'exit_survey_submitted'
   | 'exit_survey_dismissed'
+  | 'file_transfer_cancelled'
 
 type AnalyticsProperties = Record<
   string,

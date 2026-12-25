@@ -5,6 +5,7 @@ import { track} from './analytics/posthog'
 import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 import ExitSurvey from './survey/ExitSurvey'
+import SiteFooter from './pages/SiteFooter'
 
 
 type Screen = 'home' | 'send' | 'receive'
@@ -1178,13 +1179,13 @@ function App() {
 
       if (pc.connectionState === 'failed') {
 
-        posthog.captureException('Could not establish a direct connection. This network may require a TURN relay.', {
+        posthog.captureException('Could not establish a direct connection', {
           source: 'webrtc',
           action: 'connection_establishment',
           error_code: 'WEBRTC_CONNECTION_FAILED',
         })
 
-        setError('Could not establish a direct connection. This network may require a TURN relay.')
+        setError('Could not establish a direct connection. Please check your network settings and try again.')
 
         setConnectionStatus('Direct connection failed')
 
@@ -2655,7 +2656,13 @@ function App() {
           incoming.size > estimate.quota - estimate.usage
         ) {
           throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
+          posthog.captureException('Not enough browser storage for incoming file.', {
+            file_size_bytes: incoming?.size,
+            quota_bytes: estimate.quota,
+            usage_bytes: estimate.usage,
+          })
         }
+        
       }
 
       const prepared = await createIncomingStorageWriter(incoming.storageName)
@@ -2666,6 +2673,9 @@ function App() {
       if (!channel || channel.readyState !== 'open') {
         await writer.abort().catch(() => undefined)
         await deleteStoredIncomingFile(incoming.storageName).catch(() => undefined)
+        posthog.captureException('The sending device disconnected before the file transfer started.', {
+          transferId: incoming.transferId,
+        })
         throw new Error('The sending device disconnected before the file transfer started.')
       }
 
@@ -2678,6 +2688,11 @@ function App() {
         transferId: incoming.transferId,
       })
       logStep('file_transfer.storage_ready', 'info', {
+        file_size_bytes: incoming.size,
+        storage_backend: incoming.storageName.startsWith('idb:') ? 'indexeddb' : 'opfs',
+      })
+
+      track('file_accepted_by_user', {
         file_size_bytes: incoming.size,
         storage_backend: incoming.storageName.startsWith('idb:') ? 'indexeddb' : 'opfs',
       })
@@ -2763,6 +2778,9 @@ function App() {
     }
     abortIncomingWriter()
     setTransferStatus('Incoming file cancelled.')
+    track('file_transfer_cancelled', {
+      transferId: incoming.transferId,
+    })
   }
 
 
@@ -3534,7 +3552,7 @@ function App() {
 
 
 
-      <footer className="footer"><span>NearShare</span><span>Simple file sharing between devices</span></footer>
+      <SiteFooter />
       <ExitSurvey />
     </div>
 
