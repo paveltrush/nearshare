@@ -32,8 +32,8 @@ type ServerMessage = {
 
 
 type TransferMessage =
-  | { type: 'file-start'; transferId: string; name: string; size: number; mimeType: string }
-  | { type: 'file-ready'; transferId: string }
+  | { type: 'file-start'; transferId: string; name: string; size: number; mimeType: string; lastModified?: number }
+  | { type: 'file-ready'; transferId: string; resumeFrom?: number }
   | { type: 'file-batch-end'; transferId: string; expectedReceivedBytes: number }
   | { type: 'file-chunk-ack'; transferId: string; receivedBytes: number }
   | { type: 'file-end'; transferId: string }
@@ -50,6 +50,19 @@ type IncomingFile = {
   mimeType: string
   storageName: string
   receivedBytes: number
+  // Identifies the same source file across sessions; null when the sender cannot provide it.
+  transferKey: string | null
+  // Bytes already stored from an interrupted earlier attempt.
+  resumeFrom: number
+}
+
+type PartialTransfer = {
+  key: string
+  name: string
+  size: number
+  mimeType: string
+  storageName: string
+  updatedAt: number
 }
 
 type IncomingStorageWriter = {
@@ -140,6 +153,12 @@ type SharedPayload = {
 
 const SHARED_PAYLOAD_KEY = 'pending-share-payload'
 const RECEIVED_FILES_KEY = 'nearshare.received-files'
+const PARTIAL_TRANSFERS_KEY = 'nearshare.partial-transfers'
+const PARTIAL_TRANSFER_TTL_MS = 24 * 60 * 60_000
+// OPFS writes are only committed when a writable is closed, so data is stored in
+// segments that become durable as each one is closed. An abrupt browser close
+// loses at most the current segment.
+const OPFS_SEGMENT_BYTES = 8 * 1024 * 1024
 
 type DiagnosticLogLevel = 'debug' | 'info' | 'warn' | 'error'
 type DiagnosticLogAttributes = Record<string, string | number | boolean | null>
@@ -323,74 +342,292 @@ async function getOpfsRoot(): Promise<OpfsDirectoryHandleLike> {
   return storage.getDirectory()
 }
 
-async function createIncomingStorageWriter(
-  storageName: string,
-): Promise<{ storageName: string; writer: IncomingStorageWriter }> {
-  let opfsRoot: OpfsDirectoryHandleLike | null = null
+function getOpfsSegmentName(baseName: string, index: number): string {
+  return `${baseName}.${String(index).padStart(6, '0')}`
+}
+
+function isNotFoundError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'NotFoundError'
+}
+
+// Counts the committed, contiguous OPFS segments of a partially stored file.
+async function getOpfsSegmentState(
+  root: OpfsDirectoryHandleLike,
+  baseName: string,
+): Promise<{ bytes: number; segments: number }> {
+  let bytes = 0
+  let segments = 0
+  for (;;) {
+    try {
+      const file = await (await root.getFileHandle(getOpfsSegmentName(baseName, segments))).getFile()
+      // An empty segment was created but never committed.
+      if (file.size === 0) break
+      bytes += file.size
+      segments += 1
+    } catch (err) {
+      if (isNotFoundError(err)) break
+      throw err
+    }
+  }
+  return { bytes, segments }
+}
+
+function idbChunkRange(prefix: string): IDBKeyRange {
+  return IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+}
+
+async function getIdbChunkState(prefix: string): Promise<{ bytes: number; chunks: number }> {
+  const db = await openFilesDatabase()
   try {
-    opfsRoot = await getOpfsRoot()
-    const handle = await opfsRoot.getFileHandle(storageName, { create: true })
-    const writer = await handle.createWritable()
-    return {
-      storageName: `opfs:${storageName}`,
-      writer: {
-        write: (data) => writer.write(data),
-        close: () => writer.close(),
-        abort: () => writer.abort(),
-      },
-    }
-  } catch {
-    // Remove a partially-created OPFS entry before falling back to IndexedDB.
-    if (opfsRoot) await opfsRoot.removeEntry(storageName).catch(() => undefined)
-    // Fall back to chunked IndexedDB storage on browsers without usable OPFS.
-    const db = await openFilesDatabase()
-    const prefix = `idb:${storageName}:`
-    let chunkIndex = 0
-    let closed = false
-    const removeChunks = async () => {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
-        const store = tx.objectStore(FILES_STORE_NAME)
-        const request = store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
-        request.onsuccess = () => request.result.forEach((key) => store.delete(key))
-        request.onerror = () => reject(request.error ?? new Error('Could not locate temporary file chunks'))
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => reject(tx.error ?? new Error('Could not remove temporary file chunks'))
-        tx.onabort = () => reject(tx.error ?? new Error('Removing temporary file chunks was aborted'))
-      })
-    }
-    return {
-      storageName: `idb:${storageName}`,
-      writer: {
-        write: async (data) => {
-          if (closed) throw new Error('Temporary file storage is already closed.')
-          await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
-            tx.objectStore(FILES_STORE_NAME).put(
-              new Blob([data]),
-              `${prefix}${String(chunkIndex++).padStart(10, '0')}`,
-            )
-            tx.oncomplete = () => resolve()
-            tx.onerror = () => reject(tx.error ?? new Error('Could not store a file chunk in IndexedDB'))
-            tx.onabort = () => reject(tx.error ?? new Error('Storing a file chunk was aborted'))
-          })
-        },
-        close: async () => {
-          if (closed) return
-          closed = true
-          db.close()
-        },
-        abort: async () => {
-          if (closed) return
-          closed = true
-          try { await removeChunks() } finally { db.close() }
-        },
-      },
-    }
+    const blobs = await new Promise<Blob[]>((resolve, reject) => {
+      const request = db
+        .transaction(FILES_STORE_NAME, 'readonly')
+        .objectStore(FILES_STORE_NAME)
+        .getAll(idbChunkRange(prefix))
+      request.onsuccess = () => resolve(request.result as Blob[])
+      request.onerror = () => reject(request.error ?? new Error('Could not read stored file chunks'))
+    })
+    return { bytes: blobs.reduce((total, blob) => total + blob.size, 0), chunks: blobs.length }
+  } finally {
+    db.close()
   }
 }
 
+// Returns how many contiguous bytes of an interrupted transfer are safely stored.
+async function getStoredPartialBytes(storageName: string): Promise<number> {
+  if (storageName.startsWith('opfs-seg:')) {
+    const root = await getOpfsRoot()
+    return (await getOpfsSegmentState(root, storageName.slice('opfs-seg:'.length))).bytes
+  }
+  if (storageName.startsWith('idb:')) {
+    return (await getIdbChunkState(`${storageName}:`)).bytes
+  }
+  return 0
+}
+
+async function createOpfsSegmentWriter(
+  root: OpfsDirectoryHandleLike,
+  baseName: string,
+  startIndex: number,
+): Promise<IncomingStorageWriter> {
+  let index = startIndex
+  let current: IncomingStorageWriter | null = null
+  let segmentBytes = 0
+  let closed = false
+  let queue: Promise<unknown> = Promise.resolve()
+
+  // Serialize operations so closing for a pause never overlaps a segment rotation.
+  const enqueue = <T,>(operation: () => Promise<T>): Promise<T> => {
+    const result = queue.then(operation)
+    queue = result.catch(() => undefined)
+    return result
+  }
+
+  const openSegment = async () => {
+    const handle = await root.getFileHandle(getOpfsSegmentName(baseName, index), { create: true })
+    current = await handle.createWritable()
+    segmentBytes = 0
+  }
+
+  const commitSegment = async () => {
+    const segment = current
+    if (!segment) return
+    current = null
+    await segment.close()
+    index += 1
+  }
+
+  await openSegment()
+
+  return {
+    write: (data) => enqueue(async () => {
+      if (closed) throw new Error('Temporary file storage is already closed.')
+      if (!current) await openSegment()
+      await current!.write(data)
+      segmentBytes += data.byteLength
+      if (segmentBytes >= OPFS_SEGMENT_BYTES) await commitSegment()
+    }),
+    close: () => enqueue(async () => {
+      if (closed) return
+      closed = true
+      await commitSegment()
+    }),
+    abort: () => enqueue(async () => {
+      if (closed) return
+      closed = true
+      const segment = current
+      current = null
+      await segment?.abort()
+    }),
+  }
+}
+
+async function createIdbChunkWriter(
+  baseName: string,
+  startIndex: number,
+): Promise<IncomingStorageWriter> {
+  const db = await openFilesDatabase()
+  const prefix = `idb:${baseName}:`
+  let chunkIndex = startIndex
+  let closed = false
+  const removeChunks = async () => {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
+      const store = tx.objectStore(FILES_STORE_NAME)
+      const request = store.getAllKeys(idbChunkRange(prefix))
+      request.onsuccess = () => request.result.forEach((key) => store.delete(key))
+      request.onerror = () => reject(request.error ?? new Error('Could not locate temporary file chunks'))
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error ?? new Error('Could not remove temporary file chunks'))
+      tx.onabort = () => reject(tx.error ?? new Error('Removing temporary file chunks was aborted'))
+    })
+  }
+  return {
+    write: async (data) => {
+      if (closed) throw new Error('Temporary file storage is already closed.')
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FILES_STORE_NAME, 'readwrite')
+        tx.objectStore(FILES_STORE_NAME).put(
+          new Blob([data]),
+          `${prefix}${String(chunkIndex++).padStart(10, '0')}`,
+        )
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error ?? new Error('Could not store a file chunk in IndexedDB'))
+        tx.onabort = () => reject(tx.error ?? new Error('Storing a file chunk was aborted'))
+      })
+    },
+    close: async () => {
+      if (closed) return
+      closed = true
+      db.close()
+    },
+    abort: async () => {
+      if (closed) return
+      closed = true
+      try { await removeChunks() } finally { db.close() }
+    },
+  }
+}
+
+// `storageName` is a new unprefixed name, or, when `resume` is true, the prefixed
+// name of an interrupted transfer whose stored data should be appended to.
+async function createIncomingStorageWriter(
+  storageName: string,
+  resume = false,
+): Promise<{ storageName: string; writer: IncomingStorageWriter }> {
+  if (resume) {
+    if (storageName.startsWith('opfs-seg:')) {
+      const baseName = storageName.slice('opfs-seg:'.length)
+      const root = await getOpfsRoot()
+      const { segments } = await getOpfsSegmentState(root, baseName)
+      return { storageName, writer: await createOpfsSegmentWriter(root, baseName, segments) }
+    }
+    if (storageName.startsWith('idb:')) {
+      const { chunks } = await getIdbChunkState(`${storageName}:`)
+      return { storageName, writer: await createIdbChunkWriter(storageName.slice('idb:'.length), chunks) }
+    }
+    throw new Error('The partially received file can no longer be resumed.')
+  }
+
+  let opfsRoot: OpfsDirectoryHandleLike | null = null
+  try {
+    opfsRoot = await getOpfsRoot()
+    return {
+      storageName: `opfs-seg:${storageName}`,
+      writer: await createOpfsSegmentWriter(opfsRoot, storageName, 0),
+    }
+  } catch {
+    // Remove a partially-created OPFS entry before falling back to IndexedDB.
+    if (opfsRoot) await opfsRoot.removeEntry(getOpfsSegmentName(storageName, 0)).catch(() => undefined)
+    // Fall back to chunked IndexedDB storage on browsers without usable OPFS.
+    return { storageName: `idb:${storageName}`, writer: await createIdbChunkWriter(storageName, 0) }
+  }
+}
+
+function readPartialTransfers(): PartialTransfer[] {
+  try {
+    const raw = window.localStorage.getItem(PARTIAL_TRANSFERS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is PartialTransfer =>
+      Boolean(item) &&
+      typeof item.key === 'string' &&
+      typeof item.name === 'string' &&
+      typeof item.size === 'number' &&
+      typeof item.mimeType === 'string' &&
+      typeof item.storageName === 'string' &&
+      typeof item.updatedAt === 'number',
+    )
+  } catch {
+    return []
+  }
+}
+
+function writePartialTransfers(transfers: PartialTransfer[]) {
+  try {
+    window.localStorage.setItem(PARTIAL_TRANSFERS_KEY, JSON.stringify(transfers))
+  } catch {
+    // Resuming is best-effort when browser storage is unavailable.
+  }
+}
+
+function getPartialTransferKey(name: string, size: number, lastModified: number): string {
+  return JSON.stringify([name, size, lastModified])
+}
+
+function savePartialTransfer(transfer: PartialTransfer) {
+  writePartialTransfers([
+    ...readPartialTransfers().filter((item) => item.key !== transfer.key),
+    transfer,
+  ])
+}
+
+function touchPartialTransfer(storageName: string) {
+  writePartialTransfers(
+    readPartialTransfers().map((item) =>
+      item.storageName === storageName ? { ...item, updatedAt: Date.now() } : item,
+    ),
+  )
+}
+
+function removePartialTransfer(storageName: string) {
+  writePartialTransfers(readPartialTransfers().filter((item) => item.storageName !== storageName))
+}
+
+function findPartialTransfer(key: string): PartialTransfer | null {
+  return (
+    readPartialTransfers().find(
+      (item) => item.key === key && Date.now() - item.updatedAt < PARTIAL_TRANSFER_TTL_MS,
+    ) ?? null
+  )
+}
+
+async function purgeExpiredPartialTransfers(): Promise<void> {
+  const expired = readPartialTransfers().filter(
+    (item) => Date.now() - item.updatedAt >= PARTIAL_TRANSFER_TTL_MS,
+  )
+  await Promise.allSettled(expired.map((item) => deleteStoredIncomingFile(item.storageName)))
+}
+
 async function deleteStoredIncomingFile(storageName: string): Promise<void> {
+  await deleteStoredBytes(storageName)
+  removePartialTransfer(storageName)
+}
+
+async function deleteStoredBytes(storageName: string): Promise<void> {
+  if (storageName.startsWith('opfs-seg:')) {
+    const root = await getOpfsRoot()
+    const baseName = storageName.slice('opfs-seg:'.length)
+    for (let index = 0; ; index += 1) {
+      try {
+        await root.removeEntry(getOpfsSegmentName(baseName, index))
+      } catch (err) {
+        if (isNotFoundError(err)) return
+        throw err
+      }
+    }
+  }
   if (storageName.startsWith('idb:')) {
     const db = await openFilesDatabase()
     try {
@@ -415,6 +652,20 @@ async function deleteStoredIncomingFile(storageName: string): Promise<void> {
 }
 
 async function getStoredIncomingFile(storageName: string, name: string, mimeType: string): Promise<File> {
+  if (storageName.startsWith('opfs-seg:')) {
+    const root = await getOpfsRoot()
+    const baseName = storageName.slice('opfs-seg:'.length)
+    const parts: Blob[] = []
+    for (let index = 0; ; index += 1) {
+      try {
+        parts.push(await (await root.getFileHandle(getOpfsSegmentName(baseName, index))).getFile())
+      } catch (err) {
+        if (isNotFoundError(err)) break
+        throw err
+      }
+    }
+    return new File(parts, name, { type: mimeType })
+  }
   if (storageName.startsWith('idb:')) {
     const db = await openFilesDatabase()
     try {
@@ -543,6 +794,10 @@ function App() {
       // OPFS remains the source of file data; metadata persistence is best-effort.
     }
   }, [receivedFiles])
+
+  useEffect(() => {
+    void purgeExpiredPartialTransfers()
+  }, [])
 
   const logStep = (
     body: string,
@@ -1001,6 +1256,23 @@ function App() {
     }
   }
 
+  // Stops the current receive without deleting stored data, so the transfer can
+  // be resumed when the sender reconnects.
+  function releaseIncomingTransfer() {
+    const writer = incomingWriterRef.current
+    const incoming = incomingFileRef.current
+    incomingWriterRef.current = null
+    incomingFileRef.current = null
+    setPendingIncomingFile(null)
+
+    if (!incoming || !writer) return
+    if (!incoming.transferKey) {
+      void writer.abort().catch(() => undefined).then(() => deleteStoredIncomingFile(incoming.storageName)).catch(() => undefined)
+      return
+    }
+    void writer.close().then(() => touchPartialTransfer(incoming.storageName)).catch(() => undefined)
+  }
+
   function abortIncomingWriter() {
     const writer = incomingWriterRef.current
     const incoming = incomingFileRef.current
@@ -1028,7 +1300,7 @@ function App() {
 
     clearPendingTextAcks('The connection closed before the receiving device confirmed the text.')
     clearPendingTransferAcks('The direct connection closed before the file transfer was confirmed.')
-    abortIncomingWriter()
+    releaseIncomingTransfer()
     clearChannelErrorTimer()
 
     const channel = dataChannelRef.current
@@ -1086,7 +1358,7 @@ function App() {
       logStep('webrtc.data_channel.closed', 'warn')
 
       clearPendingTransferAcks('The direct connection closed during file transfer.')
-      abortIncomingWriter()
+      releaseIncomingTransfer()
       clearChannelErrorTimer()
       setDataChannelReady(false)
 
@@ -2137,12 +2409,26 @@ function App() {
           name: file.name,
           size: file.size,
           mimeType: file.type || 'application/octet-stream',
+          lastModified: file.lastModified,
         })
 
         setTransferStatus(`Waiting for the receiver to prepare storage for ${file.name}...`)
-        await readyPromise
+        const ready = await readyPromise
 
-        for (let offset = 0; offset < file.size;) {
+        // The receiver reports how much of this exact file it already stored.
+        const resumeFrom = ready.type === 'file-ready' && typeof ready.resumeFrom === 'number' ? ready.resumeFrom : 0
+        if (!Number.isInteger(resumeFrom) || resumeFrom < 0 || resumeFrom > file.size) {
+          throw new Error('The receiving device reported an invalid resume position.')
+        }
+        if (resumeFrom > 0) {
+          sentBytes = Math.min(totalBytes, sentBytes + resumeFrom)
+          setTransferProgress(totalBytes === 0 ? 100 : Math.round((sentBytes / totalBytes) * 100))
+          setTransferStatus(`Resuming ${file.name} from ${formatFileSize(resumeFrom)}...`)
+          logStep('file_transfer.resumed', 'info', { resume_from_bytes: resumeFrom, file_size_bytes: file.size })
+          track('file_transfer_resumed', { resume_from_bytes: resumeFrom, file_size_bytes: file.size })
+        }
+
+        for (let offset = resumeFrom; offset < file.size;) {
           let batchBytes = 0
           let chunksInBatch = 0
 
@@ -2512,21 +2798,49 @@ function App() {
           return
         }
 
+        const transferKey = typeof message.lastModified === 'number'
+          ? getPartialTransferKey(message.name, message.size, message.lastModified)
+          : null
+        let storageName = `nearshare-${Date.now()}-${Math.random().toString(36).slice(2)}.part`
+        let resumeFrom = 0
+
+        // The same file may have been partially received before the connection or browser closed.
+        const partial = transferKey ? findPartialTransfer(transferKey) : null
+        if (partial) {
+          const storedBytes = await getStoredPartialBytes(partial.storageName).catch(() => 0)
+          if (storedBytes > 0 && storedBytes <= message.size) {
+            resumeFrom = storedBytes
+            storageName = partial.storageName
+          } else {
+            await deleteStoredIncomingFile(partial.storageName).catch(() => undefined)
+          }
+        }
+
+        // The connection may have closed while stored data was being inspected.
+        if (dataChannelRef.current?.readyState !== 'open') return
+
         const incoming: IncomingFile = {
           transferId: message.transferId,
           name: sanitizeFileName(message.name),
           size: message.size,
           mimeType: message.mimeType || 'application/octet-stream',
-          storageName: `nearshare-${Date.now()}-${Math.random().toString(36).slice(2)}.part`,
-          receivedBytes: 0,
+          storageName,
+          receivedBytes: resumeFrom,
+          transferKey,
+          resumeFrom,
         }
         incomingFileRef.current = incoming
         setPendingIncomingFile(incoming)
-        setTransferStatus(`Incoming file: ${incoming.name}. Accept to start receiving.`)
-        setTransferProgress(0)
+        setTransferStatus(
+          resumeFrom > 0
+            ? `Incoming file: ${incoming.name}. ${Math.round((resumeFrom / Math.max(1, incoming.size)) * 100)}% was already received - accept to resume.`
+            : `Incoming file: ${incoming.name}. Accept to start receiving.`,
+        )
+        setTransferProgress(incoming.size === 0 ? 0 : Math.round((resumeFrom / incoming.size) * 100))
         logStep('file_transfer.incoming_file_waiting_for_acceptance', 'info', {
           file_size_bytes: incoming.size,
           mime_type: incoming.mimeType,
+          resume_from_bytes: resumeFrom,
         })
       } else if (message.type === 'file-end') {
         const incoming = incomingFileRef.current
@@ -2564,6 +2878,7 @@ function App() {
               receivedBytes: incoming.receivedBytes,
             })
           }
+          removePartialTransfer(incoming.storageName)
 
           logStep('file_transfer.incoming_file_completed', 'info', {
             file_size_bytes: incoming.receivedBytes,
@@ -2618,6 +2933,9 @@ function App() {
       // Progress is updated once per acknowledged batch, not once per chunk.
       // The serialized message queue ensures every write in the batch has finished.
     } catch (err) {
+      // The transfer was paused or cancelled while this chunk was being written.
+      if (incomingWriterRef.current !== writer) return
+
       const messageText = getErrorMessage(err, 'Could not write a received file chunk.')
       await writer.abort().catch(() => undefined)
       try {
@@ -2642,18 +2960,28 @@ function App() {
     }
   }
 
-  async function acceptIncomingFile() {
+  async function acceptIncomingFile(startOver = false) {
     const incoming = incomingFileRef.current
     if (!incoming || incomingWriterRef.current) return
 
     try {
       setError('')
+
+      if (startOver && incoming.resumeFrom > 0) {
+        await deleteStoredIncomingFile(incoming.storageName).catch(() => undefined)
+        incoming.storageName = `nearshare-${Date.now()}-${Math.random().toString(36).slice(2)}.part`
+        incoming.resumeFrom = 0
+        incoming.receivedBytes = 0
+        setTransferProgress(0)
+      }
+      const resuming = incoming.resumeFrom > 0
+
       if (typeof navigator.storage?.estimate === 'function') {
         const estimate = await navigator.storage.estimate()
         if (
           typeof estimate.quota === 'number' &&
           typeof estimate.usage === 'number' &&
-          incoming.size > estimate.quota - estimate.usage
+          incoming.size - incoming.resumeFrom > estimate.quota - estimate.usage
         ) {
           throw new Error('There may not be enough browser storage for this file. Free up storage on this device and try again.')
           posthog.captureException('Not enough browser storage for incoming file.', {
@@ -2665,31 +2993,49 @@ function App() {
         
       }
 
-      const prepared = await createIncomingStorageWriter(incoming.storageName)
+      const prepared = await createIncomingStorageWriter(incoming.storageName, resuming)
       incoming.storageName = prepared.storageName
       const writer = prepared.writer
 
       const channel = dataChannelRef.current
       if (!channel || channel.readyState !== 'open') {
-        await writer.abort().catch(() => undefined)
-        await deleteStoredIncomingFile(incoming.storageName).catch(() => undefined)
+        if (resuming) {
+          // Keep the already stored data so the transfer can be resumed later.
+          await writer.close().catch(() => undefined)
+        } else {
+          await writer.abort().catch(() => undefined)
+          await deleteStoredIncomingFile(incoming.storageName).catch(() => undefined)
+        }
         posthog.captureException('The sending device disconnected before the file transfer started.', {
           transferId: incoming.transferId,
         })
         throw new Error('The sending device disconnected before the file transfer started.')
       }
 
+      if (incoming.transferKey) {
+        savePartialTransfer({
+          key: incoming.transferKey,
+          name: incoming.name,
+          size: incoming.size,
+          mimeType: incoming.mimeType,
+          storageName: incoming.storageName,
+          updatedAt: Date.now(),
+        })
+      }
+
       incomingWriterRef.current = writer
       setPendingIncomingFile(null)
-      setTransferStatus(`Receiving ${incoming.name}...`)
+      setTransferStatus(resuming ? `Resuming ${incoming.name}...` : `Receiving ${incoming.name}...`)
 
       sendTransferControl(channel, {
         type: 'file-ready',
         transferId: incoming.transferId,
+        resumeFrom: incoming.resumeFrom,
       })
       logStep('file_transfer.storage_ready', 'info', {
         file_size_bytes: incoming.size,
         storage_backend: incoming.storageName.startsWith('idb:') ? 'indexeddb' : 'opfs',
+        resume_from_bytes: incoming.resumeFrom,
       })
 
       track('file_accepted_by_user', {
@@ -2698,10 +3044,13 @@ function App() {
       })
     } catch (err) {
       const messageText = getErrorMessage(err, 'Could not prepare temporary storage for this file.')
-      try {
-        await deleteStoredIncomingFile(incoming.storageName)
-      } catch {
-        // The OPFS entry may not have been created.
+      // Data from an earlier attempt stays stored so the user can retry the resume.
+      if (incoming.resumeFrom === 0) {
+        try {
+          await deleteStoredIncomingFile(incoming.storageName)
+        } catch {
+          // The OPFS entry may not have been created.
+        }
       }
       setError(messageText)
       setTransferStatus('Could not start receiving the file.')
@@ -3480,10 +3829,17 @@ function App() {
                   <strong>{pendingIncomingFile.name}</strong>
                   <span>{formatFileSize(pendingIncomingFile.size)}</span>
                 </div>
-                <p>NearShare will temporarily store this file in your browser, then let you download it when the transfer is complete.</p>
+                <p>
+                  {pendingIncomingFile.resumeFrom > 0
+                    ? `${Math.round((pendingIncomingFile.resumeFrom / Math.max(1, pendingIncomingFile.size)) * 100)}% (${formatFileSize(pendingIncomingFile.resumeFrom)}) of this file was saved from an interrupted transfer. The sender will continue from there.`
+                    : 'NearShare will temporarily store this file in your browser, then let you download it when the transfer is complete.'}
+                </p>
                 <button className="connect-button" onClick={() => void acceptIncomingFile()}>
-                  Accept and receive file
+                  {pendingIncomingFile.resumeFrom > 0 ? 'Resume receiving file' : 'Accept and receive file'}
                 </button>
+                {pendingIncomingFile.resumeFrom > 0 && (
+                  <button className="cancel-incoming-button" onClick={() => void acceptIncomingFile(true)}>Start over</button>
+                )}
                 <button className="cancel-incoming-button" onClick={cancelIncomingFile}>Cancel transfer</button>
               </div>
             )}

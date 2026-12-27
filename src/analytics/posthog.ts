@@ -43,6 +43,7 @@ export type AnalyticsEvent =
   | 'exit_survey_submitted'
   | 'exit_survey_dismissed'
   | 'file_transfer_cancelled'
+  | 'file_transfer_resumed'
 
 type AnalyticsProperties = Record<
   string,
