@@ -3462,6 +3462,15 @@ function App() {
               </div>
             </section>
 
+            <div className="home-actions">
+              <button className="ns-primary-button" onClick={() => openScreen('send')}>
+                <SendIcon /> Send files or text
+              </button>
+              <button className="ns-secondary-button" onClick={() => openScreen('receive')}>
+                <DownloadIcon /> Receive files or text
+              </button>
+            </div>
+
             <section className="audience" aria-labelledby="audience-title">
               <div className="audience-intro">
                 <h2 id="audience-title">Who can use NearShare?</h2>
