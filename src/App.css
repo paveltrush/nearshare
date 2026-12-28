@@ -1190,3 +1190,625 @@ h1 {
     grid-template-columns: 1fr;
   }
 }
+
+/* Main sharing experience */
+.app {
+  --color-primary: #07955e;
+  --color-primary-dark: #007b4c;
+  --color-text: #142346;
+  --color-muted: #566783;
+  --color-border: #dce6f1;
+  color: var(--color-text);
+  background: #f7fafb;
+}
+
+.app .header,
+.app .footer {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+}
+
+.app .header {
+  min-height: 76px;
+  border-bottom: 0;
+}
+
+.app .brand {
+  color: #142346;
+  letter-spacing: -.05em;
+}
+
+.app .brand-icon {
+  border-radius: 10px;
+  background: #079e69;
+}
+
+.header-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.security-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 13px;
+  border-radius: 999px;
+  background: #e4f6ed;
+  color: #18365a;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.security-badge .ns-icon {
+  color: #079e69;
+  font-size: 17px;
+}
+
+.app .home-screen.ns-home {
+  max-width: 1000px;
+  padding: 8px 0 70px;
+}
+
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 48px 24px 0;
+  border: 1px solid #e3edf3;
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 50% 85%, #d2e8fa 0, transparent 53%), linear-gradient(135deg, #f3fbf7, #f4f8ff);
+}
+
+.hero-kicker {
+  color: #07875b;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.app .ns-home h1.ns-title {
+  margin-top: 12px;
+  color: #142346;
+  font-size: clamp(36px, 5vw, 58px);
+  letter-spacing: -.055em;
+}
+
+.app .ns-subtitle {
+  max-width: 430px;
+  color: #374867;
+  font-size: clamp(15px, 1.7vw, 18px);
+}
+
+.app .hero-button {
+  width: auto;
+  min-width: 180px;
+  margin: 22px auto 0;
+}
+
+.device-art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.landing-hero .device-art {
+  width: min(100%, 530px);
+  margin: 10px auto -5px;
+}
+
+.app .ns-home .how-it-works {
+  width: 100%;
+  margin-top: 48px;
+  text-align: center;
+}
+
+.app .how-it-works-heading,
+.app .audience-intro h2 {
+  color: #142346;
+  font-size: clamp(23px, 3vw, 30px);
+}
+
+.app .how-it-works-intro,
+.app .audience-intro p {
+  max-width: none;
+  color: #566783;
+  text-align: center;
+}
+
+.app .how-it-works-card {
+  display: block;
+  padding: 16px;
+  border-color: #e2ebf5;
+  text-align: center;
+  box-shadow: none;
+}
+
+.app .how-it-works-art {
+  min-height: 105px;
+  background: #f1f7ff;
+}
+
+.app .how-step-number {
+  background: #079e69;
+  color: white;
+}
+
+.app .how-step-label {
+  justify-content: center;
+  color: #07875b;
+}
+
+.app .audience {
+  margin-top: 48px;
+  padding: 28px;
+  border-color: #d9eee8;
+  background: #eaf8f5;
+  text-align: center;
+}
+
+.app .audience-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.app .audience-card {
+  border: 0;
+  background: transparent;
+}
+
+.app .audience-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #d8eaff;
+  color: #2565b5;
+}
+
+.app .role-screen,
+.app .sub-screen.ns-screen {
+  width: 100%;
+  max-width: 760px;
+  margin: 8px 0 64px;
+  padding: 26px 36px 36px;
+  border: 1px solid #dfeaf1;
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 5% 0, #e1f7ed 0, transparent 30%), #fff;
+  box-shadow: 0 12px 40px rgb(25 57 90 / 5%);
+}
+
+.app .role-screen {
+  max-width: 860px;
+  text-align: center;
+}
+
+.app .role-screen h1,
+.app .sub-screen h1 {
+  color: #142346;
+  font-size: clamp(29px, 4vw, 40px);
+  letter-spacing: -.045em;
+}
+
+.app .back-button {
+  margin: 0 0 18px;
+  color: #5b6d84;
+  font-weight: 700;
+}
+
+.role-intro,
+.app .sub-screen .intro {
+  max-width: 530px;
+  margin: 10px auto 0;
+  color: #4a5b79;
+  line-height: 1.6;
+}
+
+.role-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  align-items: center;
+  margin-top: 28px;
+}
+
+.role-card {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 20px 20px;
+  border: 1px solid #d8e3f0;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 5px 16px rgb(25 57 90 / 4%);
+}
+
+.role-card-sender {
+  border: 2px solid #09a76a;
+  background: linear-gradient(155deg, #f2fcf7, #fff 65%);
+}
+
+.role-card .device-art {
+  max-width: 230px;
+  height: 150px;
+}
+
+.role-card h2 {
+  margin: 12px 0 6px;
+  font-size: 21px;
+}
+
+.role-card p {
+  max-width: 250px;
+  flex: 1;
+  margin: 0 0 18px;
+  color: #566783;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.role-switch {
+  color: #6bd5aa;
+  font-size: 33px;
+}
+
+.app .ns-badge {
+  background: #dff6eb;
+  color: #008656;
+}
+
+.app .ns-badge.receiver {
+  background: #dcecff;
+  color: #235a99;
+}
+
+.app .ns-primary-button,
+.app .connect-button {
+  border: 1px solid #07955e;
+  border-radius: 999px;
+  background: #07955e;
+  color: #fff;
+  font-weight: 800;
+}
+
+.app .ns-primary-button:hover:not(:disabled),
+.app .connect-button:hover:not(:disabled) {
+  background: #007b4c;
+}
+
+.app .ns-secondary-button,
+.app .disconnect-button {
+  border: 1px solid #b6cbea;
+  border-radius: 999px;
+  background: #fff;
+  color: #173052;
+  font-weight: 700;
+}
+
+.security-note {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 28px;
+  padding: 18px 22px;
+  border: 1px solid #caefe0;
+  border-radius: 16px;
+  background: #e7f8ef;
+  text-align: left;
+}
+
+.security-note-icon {
+  display: grid;
+  width: 54px;
+  height: 54px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 17px;
+  background: #069d64;
+  color: #fff;
+  font-size: 32px;
+}
+
+.security-note strong {
+  font-size: 14px;
+}
+
+.security-note p {
+  margin: 5px 0 0;
+  color: #536884;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.app .send-screen,
+.app .receive-screen {
+  text-align: center;
+}
+
+.app .send-connect .device-art {
+  width: min(100%, 380px);
+  margin: 12px auto 0;
+}
+
+.app .ns-code-form {
+  width: min(100%, 420px);
+  margin: 12px auto 0;
+  text-align: center;
+}
+
+.app .ns-code-form .ns-section-text {
+  text-align: center;
+}
+
+.code-input-wrap {
+  position: relative;
+  margin: 14px 0;
+}
+
+.code-input-cells {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.code-input-cells span {
+  display: grid;
+  min-height: 58px;
+  place-items: center;
+  border: 2px solid #dbe8f9;
+  border-radius: 12px;
+  background: #fff;
+  color: #1b2f53;
+  font-size: 28px;
+  font-weight: 800;
+}
+
+.code-input-wrap:focus-within .code-input-cells span {
+  border-color: #64b99a;
+}
+
+.app .ns-code-form .pairing-code-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: text;
+}
+
+.app .ns-switch {
+  margin-top: 20px;
+}
+
+.app .receive-screen {
+  background: radial-gradient(ellipse at 5% 0, #e2edff 0, transparent 35%), #fff;
+}
+
+.app .ns-code-block {
+  margin-top: 12px;
+}
+
+.receive-code-art {
+  position: relative;
+  width: min(100%, 410px);
+  margin: 0 auto;
+}
+
+.app .receive-code-art .ns-code {
+  position: absolute;
+  top: 40%;
+  left: 52.3%;
+  width: 44%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  color: #142b54;
+  font-size: clamp(23px, 5vw, 36px);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
+.app .ns-code-block .code-help {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 15px 18px;
+  border-radius: 13px;
+  background: #e5f0ff;
+  color: #234264;
+  text-align: left;
+  line-height: 1.5;
+}
+
+.code-help .ns-icon {
+  color: #347fe8;
+  font-size: 28px;
+}
+
+.app .ns-info {
+  background: #f2f6fc;
+}
+
+.app .send-files .eyebrow,
+.app .send-success .eyebrow {
+  color: #07955e;
+}
+
+.app .step-instruction,
+.app .peer-connected {
+  border: 1px solid #d1eddf;
+  background: #edf9f2;
+  color: #183e35;
+  text-align: left;
+}
+
+.app .step-instruction-icon {
+  background: #d6f3e4;
+  color: #008656;
+}
+
+.app .share-mode-toggle {
+  border-color: #dbe8e3;
+  background: #f1f8f4;
+}
+
+.app .share-mode-button.active {
+  border-color: #b6e3cb;
+  color: #007b4c;
+}
+
+.app .file-picker {
+  margin-top: 20px;
+  border: 2px dashed #a9d8bd;
+  background: #f8fdfa;
+}
+
+.app .file-picker-icon,
+.app .file-symbol {
+  background: #dcf5e8;
+  color: #07955e;
+}
+
+.app .selected-files,
+.app .text-compose-label,
+.app .text-compose-footer {
+  text-align: left;
+}
+
+.app .text-compose-area:focus {
+  border-color: #07955e;
+  box-shadow: 0 0 0 3px rgb(7 149 94 / 12%);
+}
+
+.app .received-file-download,
+.app .copy-text-button {
+  border-color: #b6e3cb;
+  background: #e5f7ed;
+  color: #007b4c;
+}
+
+.app .transfer-progress {
+  width: 100%;
+  accent-color: #07955e;
+}
+
+@media (max-width: 650px) {
+  .app {
+    padding: 0 16px;
+  }
+
+  .app .header {
+    min-height: 70px;
+  }
+
+  .header-status .connection-status {
+    display: none;
+  }
+
+  .security-badge {
+    padding: 8px 10px;
+    font-size: 10px;
+  }
+
+  .landing-hero {
+    padding: 40px 18px 0;
+  }
+
+  .app .how-it-works-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .app .how-it-works-card {
+    padding: 8px;
+  }
+
+  .app .how-it-works-art {
+    min-height: 70px;
+  }
+
+  .app .how-it-works-art svg {
+    height: 70px;
+  }
+
+  .app .how-it-works-card h3 {
+    font-size: 12px;
+  }
+
+  .app .how-it-works-card p {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .app .how-step-label {
+    font-size: 0;
+  }
+
+  .app .audience {
+    padding: 24px 12px;
+  }
+
+  .app .audience-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .app .audience-card {
+    padding: 12px 6px;
+  }
+
+  .app .role-screen,
+  .app .sub-screen.ns-screen {
+    margin-top: 0;
+    padding: 20px 18px 24px;
+  }
+
+  .role-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .role-switch {
+    display: none;
+  }
+
+  .role-card {
+    padding: 12px 9px;
+  }
+
+  .role-card .device-art {
+    height: auto;
+  }
+
+  .role-card h2 {
+    font-size: 16px;
+  }
+
+  .role-card p {
+    font-size: 11px;
+  }
+
+  .role-card .ns-primary-button,
+  .role-card .ns-secondary-button {
+    padding: 10px 6px;
+    font-size: 11px;
+  }
+
+  .security-note {
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .security-note-icon {
+    width: 42px;
+    height: 42px;
+    font-size: 25px;
+  }
+
+  .code-input-cells span {
+    min-height: 48px;
+    font-size: 23px;
+  }
+}

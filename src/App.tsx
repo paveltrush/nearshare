@@ -713,6 +713,7 @@ function App() {
   const [initialRecovery] = useState<SenderRecovery | null>(() => readSenderRecovery())
 
   const [screen, setScreen] = useState<Screen>(() => initialRecovery ? 'send' : 'home')
+  const [homeView, setHomeView] = useState<'landing' | 'roles'>('landing')
 
   const [files, setFiles] = useState<File[]>([])
   const [senderStep, setSenderStep] = useState<SenderStep>(() => initialRecovery?.senderStep ?? 'connect')
@@ -786,6 +787,10 @@ function App() {
   const senderStepRef = useRef(senderStep)
   screenRef.current = screen
   senderStepRef.current = senderStep
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [screen, homeView, senderStep])
 
   useEffect(() => {
     try {
@@ -2283,6 +2288,7 @@ function App() {
 
   function openScreen(nextScreen: Screen) {
 
+    if (nextScreen === 'home') setHomeView('roles')
     if (nextScreen === screen) return
 
     disconnect()
@@ -3398,7 +3404,7 @@ function App() {
 
       <header className="header">
 
-        <button className="brand" onClick={() => openScreen('home')} aria-label="NearShare home">
+        <button className="brand" onClick={() => { openScreen('home'); setHomeView('landing') }} aria-label="NearShare home">
 
           <span className="brand-icon">N</span>
 
@@ -3406,13 +3412,10 @@ function App() {
 
         </button>
 
-        <span className="connection-status">
-
-          <span className="status-dot" />
-
-          {connectionStatus}
-
-        </span>
+        <div className="header-status">
+          {screen !== 'home' && <span className="connection-status"><span className="status-dot" />{connectionStatus}</span>}
+          <span className="security-badge"><ShieldIcon /> Encrypted in transit</span>
+        </div>
 
       </header>
 
@@ -3420,43 +3423,19 @@ function App() {
 
       <main className="main">
 
-        {screen === 'home' && (
+        {screen === 'home' && homeView === 'landing' && (
 
           <section className="home-screen ns-home">
 
-            <h1 className="ns-title">Share between your devices</h1>
-
-            <p className="ns-subtitle">Send files and text directly between your phone and computer.</p>
-
-            <section className="ns-panel" aria-labelledby="device-setup-title">
-              <h2 id="device-setup-title">You need two devices</h2>
-              <div className="ns-device-grid">
-                <article className="ns-device-card">
-                  <LaptopIcon />
-                  <strong>Device 1</strong>
-                  <span className="ns-badge">Sender</span>
-                  <p>The device that has the files you want to share.</p>
-                </article>
-                <article className="ns-device-card">
-                  <PhoneIcon />
-                  <strong>Device 2</strong>
-                  <span className="ns-badge receiver">Receiver</span>
-                  <p>The device where you want to receive the files.</p>
-                </article>
-              </div>
-              <p className="ns-pair-note"><SwitchIcon /> Connect both devices with a pairing code</p>
+            <section className="landing-hero">
+              <span className="hero-kicker">A simpler way to share</span>
+              <h1 className="ns-title">Share. Connect. Done.</h1>
+              <p className="ns-subtitle">Transfer files, photos, text and links between your devices in seconds.</p>
+              <button className="ns-primary-button hero-button" onClick={() => setHomeView('roles')}>
+                Try NearShare <span aria-hidden="true">→</span>
+              </button>
+              <DeviceIllustration variant="pair" />
             </section>
-
-            <h2 className="ns-section-title">What do you want to do on this device?</h2>
-            <p className="ns-section-text">Choose the role for the device you're using right now.</p>
-
-            <button className="ns-primary-button" onClick={() => openScreen('send')}>
-              <SendIcon /> Send files or text
-            </button>
-            <button className="ns-secondary-button" onClick={() => openScreen('receive')}>
-              <DownloadIcon /> Receive files or text
-            </button>
-            <p className="ns-hint">You can change the device's role at any time.</p>
 
             <section className="how-it-works" aria-labelledby="how-it-works-title">
               <h2 className="how-it-works-heading" id="how-it-works-title">How NearShare works</h2>
@@ -3518,10 +3497,36 @@ function App() {
 
         )}
 
+        {screen === 'home' && homeView === 'roles' && (
+          <section className="role-screen">
+            <button className="back-button" onClick={() => setHomeView('landing')}>← Back</button>
+            <h1>Choose device roles</h1>
+            <p className="role-intro">Select which device will send files and which will receive them.</p>
+            <div className="role-grid">
+              <article className="role-card role-card-sender">
+                <DeviceIllustration variant="laptop" />
+                <span className="ns-badge">Sender</span>
+                <h2>Send files</h2>
+                <p>Choose this option if you want to send files, photos, text or links.</p>
+                <button className="ns-primary-button" onClick={() => openScreen('send')}><SendIcon /> I want to send</button>
+              </article>
+              <span className="role-switch" aria-hidden="true">↔</span>
+              <article className="role-card role-card-receiver">
+                <DeviceIllustration variant="phone" />
+                <span className="ns-badge receiver">Receiver</span>
+                <h2>Receive files</h2>
+                <p>Choose this option if you want to receive files, photos, text or links.</p>
+                <button className="ns-secondary-button" onClick={() => openScreen('receive')}><DownloadIcon /> I want to receive</button>
+              </article>
+            </div>
+            <SecurityNote />
+          </section>
+        )}
+
 
 
         {screen === 'send' && (
-          <section className={`sub-screen${senderStep === 'connect' ? ' ns-screen' : ''}`}>
+          <section className={`sub-screen ns-screen send-screen send-${senderStep}`}>
             <button className="back-button" onClick={() => openScreen('home')}>← Back</button>
 
             {senderStep !== 'connect' && (
@@ -3533,46 +3538,38 @@ function App() {
             {senderStep === 'connect' && (
               <>
                 {sharedContentNotice && <div className="peer-connected" role="status"><strong>Content received from Share</strong><p>{sharedContentNotice}</p></div>}
-                <div className="ns-meta">
-                  <span className="ns-badge label">Sending device</span>
-                  <span>Step 1 of 2</span>
-                </div>
-                <h1 className="ns-heading">Connect to your other device</h1>
-                <p className="intro">First, open NearShare on the device where you want to receive your files.</p>
-
-                <div className="ns-card">
-                  <h2 className="ns-card-title"><PhoneIcon /> On your receiving device</h2>
-                  <ol className="ns-steps">
-                    <li>Open <b>near-share.com</b> on your second device.</li>
-                    <li>Choose <b>Receive files or text</b>.</li>
-                    <li>You'll see a 6-digit pairing code on that device.</li>
-                  </ol>
-                </div>
+                <h1 className="ns-heading">Enter the pairing code</h1>
+                <p className="intro">You'll connect to the other device and start sharing files or text.</p>
+                <DeviceIllustration variant="pair" />
 
                 <div className="ns-code-form">
-                  <label htmlFor="pairing-code">Enter the code from your other device</label>
-                  <p className="ns-section-text" id="pairing-code-help">The code is displayed on the receiving device. It is not generated on this screen.</p>
-                  <input
-                    id="pairing-code"
-                    className="pairing-code-input"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="Enter 6-digit code"
-                    aria-describedby="pairing-code-help"
-                    value={enteredCode}
-                    onChange={(event) => {
-                      setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))
-                      setError('')
-                    }}
-                  />
+                  <label htmlFor="pairing-code">Code from your receiving device</label>
+                  <p className="ns-section-text" id="pairing-code-help">On your other device, choose Receive files to see the code.</p>
+                  <div className="code-input-wrap">
+                    <div className="code-input-cells" aria-hidden="true">
+                      {Array.from({ length: 6 }, (_, index) => <span key={index}>{enteredCode[index] || '–'}</span>)}
+                    </div>
+                    <input
+                      id="pairing-code"
+                      className="pairing-code-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      aria-describedby="pairing-code-help"
+                      value={enteredCode}
+                      onChange={(event) => {
+                        setEnteredCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+                        setError('')
+                      }}
+                    />
+                  </div>
                   <button
                     className="ns-primary-button"
                     onClick={connectToCode}
                     disabled={enteredCode.length !== 6 || connectionStatus === 'Connecting...'}
                   >
-                    Connect devices
+                    <span aria-hidden="true">→</span> Connect
                   </button>
                 </div>
 
@@ -3581,6 +3578,7 @@ function App() {
                   <p className="pairing-status">Establishing secure direct connection...</p>
                 )}
                 {error && <p className="pairing-error" role="alert">{error}</p>}
+                <SecurityNote />
 
                 <div className="ns-switch">
                   <p>Want to receive files on this device instead?</p>
@@ -3766,21 +3764,22 @@ function App() {
 
             <button className="back-button" onClick={() => openScreen('home')}>← Back</button>
 
-            <div className="ns-meta">
-              <span className="ns-badge receiver label">Receiving device</span>
-            </div>
+            <h1 className="ns-heading">
+              {dataChannelReady ? 'Connected and ready' : peerJoined ? 'Connecting to your device' : 'Waiting for a connection'}
+            </h1>
 
-            <h1 className="ns-heading">Ready to receive?</h1>
-
-            <p className="intro">Keep this page open. Use the code below on your other device to connect.</p>
+            <p className="intro">
+              {dataChannelReady ? 'Keep this page open to receive files and text.' : 'Your device is ready to receive files and text.'}
+            </p>
 
             <div className="ns-code-block">
-              <LaptopIcon />
-              <strong>On your other device</strong>
-              <p>Open NearShare, choose Send files or text, and enter this code.</p>
-              <div className="ns-code" aria-label="Pairing code">
-                {pairingCode ? `${pairingCode.slice(0, 3)} ${pairingCode.slice(3)}` : '--- ---'}
+              <div className="receive-code-art">
+                <DeviceIllustration variant="code" />
+                <div className="ns-code" aria-label="Pairing code">
+                  {pairingCode ? `${pairingCode.slice(0, 3)} ${pairingCode.slice(3)}` : '--- ---'}
+                </div>
               </div>
+              <p className="code-help"><ShieldIcon /> Share this code with the device that will send files. Keep this page open while connecting.</p>
               <span className="ns-badge">
                 {peerJoined
                   ? 'Pairing code used'
@@ -3793,7 +3792,11 @@ function App() {
             {!peerJoined && !senderTemporarilyDisconnected && (
               <div className="ns-card ns-info">
                 <h2 className="ns-card-title"><InfoIcon /> What happens next?</h2>
-                <p>Once the other device enters this code, the devices will connect and you'll be ready to receive files or text.</p>
+                <ol className="ns-steps">
+                  <li>On the other device, choose <b>Send files</b>.</li>
+                  <li>Enter the pairing code shown above.</li>
+                  <li>Start sharing files or text.</li>
+                </ol>
               </div>
             )}
 
@@ -3916,11 +3919,57 @@ function App() {
 
 }
 
-function LaptopIcon() {
+function ShieldIcon() {
   return (
     <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="4" y="5" width="16" height="11" rx="1.5" />
-      <path d="M2 19h20" />
+      <path d="M12 2 4 5v6c0 5 3.3 8.8 8 11 4.7-2.2 8-6 8-11V5z" />
+      <rect x="9" y="10.5" width="6" height="5" rx="1" />
+      <path d="M10.5 10.5V9a1.5 1.5 0 0 1 3 0v1.5" />
+    </svg>
+  )
+}
+
+function SecurityNote() {
+  return (
+    <div className="security-note">
+      <span className="security-note-icon"><ShieldIcon /></span>
+      <div>
+        <strong>Your files are encrypted during transfer</strong>
+        <p>NearShare uses WebRTC to transfer files and text between your devices.</p>
+      </div>
+    </div>
+  )
+}
+
+function DeviceIllustration({ variant }: { variant: 'pair' | 'laptop' | 'phone' | 'code' }) {
+  const laptop = variant !== 'phone'
+  const phone = variant === 'pair' || variant === 'phone'
+  const laptopTransform = variant === 'pair' ? 'translate(26 35)' : 'translate(80 22) scale(1.05)'
+  const phoneTransform = variant === 'pair' ? 'translate(263 42) rotate(6 31 58)' : 'translate(148 12) scale(1.08)'
+
+  return (
+    <svg className={`device-art device-art-${variant}`} viewBox="0 0 360 175" aria-hidden="true">
+      <ellipse cx="180" cy="126" rx="158" ry="42" fill={variant === 'code' || variant === 'phone' ? '#e5f0ff' : '#ddf6e9'} />
+      {variant === 'pair' && <path d="M207 60c16-25 43-31 63-17" fill="none" stroke="#06a16a" strokeWidth="3" strokeDasharray="5 7" strokeLinecap="round" />}
+      {laptop && (
+        <g transform={laptopTransform}>
+          <rect x="16" y="3" width="174" height="113" rx="7" fill="#172b50" />
+          <rect x="23" y="10" width="160" height="98" rx="3" fill="#dbeaff" />
+          {variant !== 'code' && <path d="m93 39-35 17 14 5 8 17 9-12 15 10 7-43z" fill="#00a56b" />}
+          <path d="M3 116h201l-11 11H15z" fill="#8ca7c5" stroke="#172b50" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M76 117h55l-5 4H81z" fill="#5c7799" />
+        </g>
+      )}
+      {phone && (
+        <g transform={phoneTransform}>
+          <rect x="0" y="0" width="62" height="120" rx="12" fill="#172b50" />
+          <rect x="5" y="5" width="52" height="110" rx="8" fill="#dbeaff" />
+          <rect x="22" y="8" width="18" height="4" rx="2" fill="#172b50" />
+          {variant === 'phone'
+            ? <path d="M31 35v29m-12-11 12 12 12-12M17 76h28" fill="none" stroke="#3487f6" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+            : <path d="m43 43-29 14 11 4 6 14 7-10 8 5 6-31z" fill="#00a56b" />}
+        </g>
+      )}
     </svg>
   )
 }
@@ -3958,15 +4007,6 @@ function PeopleIcon() {
       <circle cx="5.5" cy="10" r="2.2" />
       <circle cx="18.5" cy="10" r="2.2" />
       <path d="M6.5 19v-1.5A3.5 3.5 0 0 1 10 14h4a3.5 3.5 0 0 1 3.5 3.5V19M1.5 18.5V17a2.7 2.7 0 0 1 2.7-2.7M22.5 18.5V17a2.7 2.7 0 0 0-2.7-2.7" />
-    </svg>
-  )
-}
-
-function PhoneIcon() {
-  return (
-    <svg className="ns-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="7" y="2.5" width="10" height="19" rx="2" />
-      <path d="M11 18.5h2" />
     </svg>
   )
 }
