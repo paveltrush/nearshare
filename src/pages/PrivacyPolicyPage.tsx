@@ -30,7 +30,7 @@ function PrivacyPolicyPage() {
     <StaticPageLayout title="Privacy Policy | NearShare">
       <section>
         <h1>Privacy Policy</h1>
-        <p className="page-meta">Last updated: December 24, 2026</p>
+        <p className="page-meta">Last updated: December 28, 2026</p>
       </section>
 
       <section className="page-section">
@@ -65,9 +65,10 @@ function PrivacyPolicyPage() {
           of the normal transfer process. The content is exchanged between the connected devices.
         </p>
         <p>
-          WebRTC connections use encryption to protect data in transit. However, no internet-based service can guarantee
-          absolute privacy or security in every circumstance. You should avoid transferring sensitive information that
-          requires additional security or regulated handling.
+          Your files and text are encrypted in transit through the WebRTC connection, helping protect their contents
+          while they travel between devices. However, no internet-based service can guarantee absolute privacy or
+          security in every circumstance. You should avoid transferring sensitive information that requires additional
+          security or regulated handling.
         </p>
       </section>
 
@@ -176,7 +177,11 @@ function PrivacyPolicyPage() {
 
       <section className="page-section">
         <h2>8. Data security</h2>
-        <p>NearShare uses WebRTC technology, which provides encryption for data exchanged through WebRTC connections.</p>
+        <p>
+          NearShare uses WebRTC encryption to protect files and text during transfer. Received files may be stored in
+          your browser, and NearShare does not add separate encryption to those stored files. Protect your devices and
+          browser access to help keep them secure.
+        </p>
         <p>
           We also take reasonable steps to maintain the security and reliability of the service. However, no method of
           transmission or electronic storage is completely secure, and we cannot guarantee absolute security.
