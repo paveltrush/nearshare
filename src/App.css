@@ -1413,6 +1413,7 @@ h1 {
 }
 
 .role-card {
+  position: relative;
   display: flex;
   height: 100%;
   flex-direction: column;
@@ -1422,6 +1423,13 @@ h1 {
   border-radius: 18px;
   background: #fff;
   box-shadow: 0 5px 16px rgb(25 57 90 / 4%);
+  cursor: pointer;
+}
+
+.role-card > button::after {
+  position: absolute;
+  inset: 0;
+  content: '';
 }
 
 .role-card-sender {
