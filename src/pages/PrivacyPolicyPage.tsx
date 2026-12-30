@@ -9,6 +9,7 @@ const analyticsServices = [
       'Features used and transfer-related events.',
       'Browser and device information.',
       'Technical information about errors and performance.',
+      'Connection type (direct or relayed) and the network protocol used to reach the relay.',
       'Session and usage identifiers.',
     ],
   },
@@ -57,13 +58,15 @@ function PrivacyPolicyPage() {
           <li>NearShare uses a signaling service to help the devices establish a WebRTC connection.</li>
           <li>
             Once the connection is established, files and text are transferred between the connected devices through the
-            WebRTC DataChannel.
+            WebRTC DataChannel, either directly or through a relay.
           </li>
         </ul>
+        <h3>Relayed connections</h3>
         <p>
-          If your network does not allow a direct connection, the encrypted data is forwarded through a NearShare relay
-          (TURN) server. The relay cannot decrypt your files or text and does not store them. It does process network
-          information, such as IP addresses and the amount of data transferred.
+          NearShare prefers a direct connection. If one is not available, for example because of a firewall or network
+          restriction, your encrypted files and text are forwarded through a relay (TURN) server that NearShare operates
+          on DigitalOcean. The relay cannot decrypt your files or text and does not store them. The app indicates when a
+          relayed connection is in use.
         </p>
         <p>
           NearShare does not intend to upload or store the contents of your shared files and text on its servers as part
@@ -118,6 +121,13 @@ function PrivacyPolicyPage() {
           <li>Network connection information needed to establish communication.</li>
         </ul>
         <p>
+          To find a connection route, your browser contacts a public STUN server operated by Google and, where
+          available, the NearShare relay server, even if the connection ends up being direct. These servers receive your
+          IP address. The relay uses temporary access credentials linked to your sharing session, and its server logs may
+          record IP addresses, session identifiers, connection times, and the amount of data relayed. The devices you
+          connect may also learn each other's IP addresses.
+        </p>
+        <p>
           This information is used to facilitate the connection between devices. It is separate from the contents of the
           files and text being transferred.
         </p>
@@ -155,6 +165,8 @@ function PrivacyPolicyPage() {
         <ul>
           <li>PostHog — product analytics and usage tracking.</li>
           <li>Google Analytics — website traffic and analytics.</li>
+          <li>Google STUN server — helps devices find a connection route.</li>
+          <li>DigitalOcean — hosting for NearShare's servers, including the relay.</li>
         </ul>
         <p>These providers may process information according to their own privacy policies.</p>
         <p>You can learn more about their practices here:</p>
@@ -164,6 +176,11 @@ function PrivacyPolicyPage() {
           </li>
           <li>
             <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>
+          </li>
+          <li>
+            <a href="https://www.digitalocean.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer">
+              DigitalOcean Privacy Policy
+            </a>
           </li>
         </ul>
       </section>
@@ -178,6 +195,10 @@ function PrivacyPolicyPage() {
           settings and policies.
         </p>
         <p>Connection-related information may be processed temporarily to establish and maintain sharing sessions.</p>
+        <p>
+          Relayed data passes through the relay server only while being forwarded. Server logs containing connection
+          information may be kept for a limited period for operation, troubleshooting, and abuse prevention.
+        </p>
       </section>
 
       <section className="page-section">
