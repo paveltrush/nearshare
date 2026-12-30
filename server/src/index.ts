@@ -2,8 +2,10 @@
 import { createServer } from 'node:http'
 import { randomInt, randomUUID } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
+import { createIceServers, readTurnConfig } from './turn'
 
 const PORT = Number(process.env.PORT ?? 3001)
+const TURN_CONFIG = readTurnConfig(process.env)
 const PAIRING_TTL_MS = 5 * 60 * 1000
 const FILE_PICKER_RECOVERY_WINDOW_MS = 2 * 60 * 1000
 
@@ -282,12 +284,14 @@ function handleMessage(socket: WebSocket, raw: Buffer) {
       type: 'session-joined',
       sessionId: session.id,
       message: 'Successfully joined the session.',
+      iceServers: createIceServers(TURN_CONFIG, `${session.id}-sender`),
     })
 
     sendJson(session.receiver, {
       type: 'peer-joined',
       sessionId: session.id,
       message: 'Another device has joined.',
+      iceServers: createIceServers(TURN_CONFIG, `${session.id}-receiver`),
     })
 
     return
@@ -414,6 +418,11 @@ cleanupTimer.unref()
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`NearShare signaling server listening on port ${PORT}`)
+  console.log(
+    TURN_CONFIG
+      ? `TURN relay fallback enabled via ${TURN_CONFIG.host}`
+      : 'TURN relay fallback disabled: set TURN_HOST and TURN_SECRET to enable it.',
+  )
 })
 
 process.on('SIGINT', () => {

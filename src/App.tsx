@@ -6,6 +6,7 @@ import posthog from './analytics/posthog'
 import { trackFileConversion, trackTextConversion } from './analytics/googleAds'
 import ExitSurvey from './survey/ExitSurvey'
 import SiteFooter from './pages/SiteFooter'
+import { getConnectionRoute } from './connectionRoute'
 
 
 type Screen = 'home' | 'send' | 'receive'
@@ -27,6 +28,7 @@ type ServerMessage = {
   offer?: RTCSessionDescriptionInit
   answer?: RTCSessionDescriptionInit
   candidate?: RTCIceCandidateInit
+  iceServers?: RTCIceServer[]
 }
 
 
@@ -117,11 +119,16 @@ const CHUNKS_PER_ACK = 8
 
 const RTC_CONFIG: RTCConfiguration = {
 
-  // STUN helps browsers discover possible direct routes. No TURN relay is configured.
+  // STUN helps browsers discover possible direct routes. The signaling server adds
+  // TURN relay credentials when pairing; ICE only uses them if no direct route works.
 
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 
 }
+
+// Set VITE_FORCE_RELAY=true to verify the TURN server without breaking your network.
+const ICE_TRANSPORT_POLICY: RTCIceTransportPolicy =
+  import.meta.env.VITE_FORCE_RELAY === 'true' ? 'relay' : 'all'
 
 type SenderRecovery = {
   code: string
@@ -741,6 +748,8 @@ function App() {
 
   const [dataChannelReady, setDataChannelReady] = useState(false)
 
+  const [isRelayed, setIsRelayed] = useState(false)
+
   const [senderTemporarilyDisconnected, setSenderTemporarilyDisconnected] =
     useState(false)
 
@@ -766,6 +775,8 @@ function App() {
   const dataChannelRef = useRef<RTCDataChannel | null>(null)
 
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([])
+
+  const relayServersRef = useRef<RTCIceServer[]>([])
 
   const incomingFileRef = useRef<IncomingFile | null>(null)
   const incomingWriterRef = useRef<IncomingStorageWriter | null>(null)
@@ -1304,7 +1315,7 @@ function App() {
   function closePeerConnection() {
 
     clearPendingTextAcks('The connection closed before the receiving device confirmed the text.')
-    clearPendingTransferAcks('The direct connection closed before the file transfer was confirmed.')
+    clearPendingTransferAcks('The connection closed before the file transfer was confirmed.')
     releaseIncomingTransfer()
     clearChannelErrorTimer()
 
@@ -1349,11 +1360,22 @@ function App() {
       clearChannelErrorTimer()
       setDataChannelReady(true)
 
-      setConnectionStatus('Direct connection ready')
+      setIsRelayed(false)
 
-      setPairingStatus('Secure direct connection established.')
+      setConnectionStatus('Connection ready')
+
+      setPairingStatus('Secure connection established.')
 
       setError('')
+
+      const pc = peerConnectionRef.current
+      if (pc) {
+        // ICE can still move to a better route after the channel opens.
+        pc.sctp?.transport.iceTransport.addEventListener('selectedcandidatepairchange', () => {
+          void reportConnectionRoute(pc)
+        })
+        void reportConnectionRoute(pc)
+      }
 
     }
 
@@ -1362,7 +1384,7 @@ function App() {
     channel.onclose = () => {
       logStep('webrtc.data_channel.closed', 'warn')
 
-      clearPendingTransferAcks('The direct connection closed during file transfer.')
+      clearPendingTransferAcks('The connection closed during file transfer.')
       releaseIncomingTransfer()
       clearChannelErrorTimer()
       setDataChannelReady(false)
@@ -1396,7 +1418,7 @@ function App() {
         ) {
           return
         }
-        setError('The direct transfer connection encountered an error.')
+        setError('The transfer connection encountered an error.')
       }, 1000)
 
     }
@@ -1420,11 +1442,40 @@ function App() {
 
 
 
+  async function reportConnectionRoute(pc: RTCPeerConnection) {
+    try {
+      const route = await getConnectionRoute(pc)
+      if (!route || peerConnectionRef.current !== pc || dataChannelRef.current?.readyState !== 'open') return
+
+      const relayed = route.type === 'relay'
+      setIsRelayed(relayed)
+      setPairingStatus(
+        relayed
+          ? 'Secure connection established through the NearShare relay.'
+          : 'Secure direct connection established.',
+      )
+      logStep('webrtc.connection.route', 'info', { route: route.type, relay_protocol: route.relayProtocol })
+      track('connection_route_detected', {
+        route: route.type,
+        relay_protocol: route.relayProtocol,
+        pairing_session_id: pairingSessionIdRef.current,
+      })
+    } catch (err) {
+      logStep('webrtc.connection.route_unavailable', 'warn', {
+        error_message: getErrorMessage(err, 'Could not read connection stats.').slice(0, 250),
+      })
+    }
+  }
+
+
   function createPeerConnection(): RTCPeerConnection {
 
     closePeerConnection()
 
-    const pc = new RTCPeerConnection(RTC_CONFIG)
+    const pc = new RTCPeerConnection({
+      iceServers: [...(RTC_CONFIG.iceServers ?? []), ...relayServersRef.current],
+      iceTransportPolicy: ICE_TRANSPORT_POLICY,
+    })
 
     peerConnectionRef.current = pc
 
@@ -1456,15 +1507,15 @@ function App() {
 
       if (pc.connectionState === 'failed') {
 
-        posthog.captureException('Could not establish a direct connection', {
+        posthog.captureException('Could not establish a connection', {
           source: 'webrtc',
           action: 'connection_establishment',
           error_code: 'WEBRTC_CONNECTION_FAILED',
         })
 
-        setError('Could not establish a direct connection. Please check your network settings and try again.')
+        setError('Could not establish a connection. Please check your network settings and try again.')
 
-        setConnectionStatus('Direct connection failed')
+        setConnectionStatus('Connection failed')
 
       } else if (pc.connectionState === 'disconnected') {
 
@@ -1472,7 +1523,7 @@ function App() {
 
       } else if (pc.connectionState === 'connecting') {
 
-        setConnectionStatus('Establishing direct connection...')
+        setConnectionStatus('Establishing connection...')
 
       }
 
@@ -1503,19 +1554,19 @@ function App() {
 
       sendSignalingMessage({ type: 'webrtc-offer', offer: pc.localDescription })
 
-      setConnectionStatus('Establishing direct connection...')
+      setConnectionStatus('Establishing connection...')
 
-      setPairingStatus('Paired. Establishing direct connection...')
+      setPairingStatus('Paired. Establishing connection...')
 
     } catch (err) {
 
-      posthog.captureException(getErrorMessage(err, 'Could not start the direct connection.'), {
+      posthog.captureException(getErrorMessage(err, 'Could not start the connection.'), {
         source: 'webrtc',
         action: 'connection_establishment',
         error_code: 'WEBRTC_CONNECTION_FAILED'
       })
 
-      setError(getErrorMessage(err, 'Could not start the direct connection.'))
+      setError(getErrorMessage(err, 'Could not start the connection.'))
 
     }
 
@@ -1573,8 +1624,9 @@ function App() {
         sessionActiveRef.current = true
         recoveryAttemptRef.current = false
         clearSenderRecovery()
-        setPairingStatus('Joined the session. Waiting for direct connection...')
-        setConnectionStatus('Paired; connecting directly...')
+        relayServersRef.current = message.iceServers ?? []
+        setPairingStatus('Joined the session. Waiting for connection...')
+        setConnectionStatus('Paired; connecting...')
 
         break
       }
@@ -1597,9 +1649,10 @@ function App() {
         setCodeSecondsLeft(0)
         setError('')
 
-        setPairingStatus('Another device has joined. Establishing a direct connection...')
-        setConnectionStatus('Paired; connecting directly...')
+        setPairingStatus('Another device has joined. Establishing a connection...')
+        setConnectionStatus('Paired; connecting...')
 
+        relayServersRef.current = message.iceServers ?? []
         await createOffer()
 
         break
@@ -1638,7 +1691,7 @@ function App() {
 
           sendSignalingMessage({ type: 'webrtc-answer', answer: pc.localDescription })
 
-          setConnectionStatus('Establishing direct connection...')
+          setConnectionStatus('Establishing connection...')
 
         } catch (err) {
 
@@ -2370,7 +2423,7 @@ function App() {
 
   function sendTransferControl(channel: RTCDataChannel, message: TransferMessage) {
     if (channel.readyState !== 'open') {
-      throw new Error('The direct connection closed during transfer.')
+      throw new Error('The connection closed during transfer.')
     }
     channel.send(JSON.stringify(message))
   }
@@ -2383,7 +2436,7 @@ function App() {
     const channel = dataChannelRef.current
 
     if (!channel || channel.readyState !== 'open') {
-      setError('Wait until the direct connection is ready before sending files.')
+      setError('Wait until the connection is ready before sending files.')
       return
     }
 
@@ -2444,7 +2497,7 @@ function App() {
 
             // The channel can close while the browser reads a file slice.
             if (channel.readyState !== 'open') {
-              throw new Error('The direct connection closed while preparing file data.')
+              throw new Error('The connection closed while preparing file data.')
             }
 
             channel.send(buffer)
@@ -2531,7 +2584,7 @@ function App() {
     })
 
     if (!channel || channel.readyState !== 'open') {
-      setError('Wait until the direct connection is ready before sending text.')
+      setError('Wait until the connection is ready before sending text.')
       return
     }
     if (!text.trim() || transferBusyRef.current || isSending) return
@@ -3146,7 +3199,7 @@ function App() {
 
     if (channel.readyState !== 'open') {
 
-      return Promise.reject(new Error('The direct connection closed during transfer.'))
+      return Promise.reject(new Error('The connection closed during transfer.'))
 
     }
 
@@ -3192,7 +3245,7 @@ function App() {
 
         cleanup()
 
-        reject(new Error('The direct connection closed during transfer.'))
+        reject(new Error('The connection closed during transfer.'))
 
       }
 
@@ -3457,7 +3510,7 @@ function App() {
                   <div className="how-it-works-art"><WorkflowIllustration kind="transfer" /></div>
                   <div className="how-step-label"><span className="how-step-number">3</span> Finally, transfer</div>
                   <h3>Send and receive</h3>
-                  <p>Files transfer directly between devices. Shared text appears on the receiving device ready to copy.</p>
+                  <p>Files transfer directly between devices when possible, or through an encrypted relay. Shared text appears on the receiving device ready to copy.</p>
                 </article>
               </div>
             </section>
@@ -3500,7 +3553,7 @@ function App() {
               </div>
             </section>
 
-            <div className="privacy-note"><span aria-hidden="true">◇</span><span>Designed for direct transfers between your devices.</span></div>
+            <div className="privacy-note"><span aria-hidden="true">◇</span><span>Designed for direct transfers, with an encrypted relay when your network requires it.</span></div>
 
           </section>
 
@@ -3583,8 +3636,8 @@ function App() {
                 </div>
 
                 {pairingStatus && <p className="pairing-status" role="status">{pairingStatus}</p>}
-                {connectionStatus === 'Establishing direct connection...' && (
-                  <p className="pairing-status">Establishing secure direct connection...</p>
+                {connectionStatus === 'Establishing connection...' && (
+                  <p className="pairing-status">Establishing secure connection...</p>
                 )}
                 {error && <p className="pairing-error" role="alert">{error}</p>}
                 <SecurityNote />
@@ -3605,7 +3658,7 @@ function App() {
                 <p className="intro">Your devices are connected. Choose whether to send files or a text message.</p>
                 <div className="step-instruction">
                   <span className="step-instruction-icon">2</span>
-                  <div><strong>Select what you want to share</strong><p>Send documents and media, or share a link, note, message or code snippet. Your content travels over the direct device connection.</p></div>
+                  <div><strong>Select what you want to share</strong><p>Send documents and media, or share a link, note, message or code snippet. Your content travels over an encrypted connection between your devices.</p></div>
                 </div>
 
                 <div className="share-mode-toggle" role="tablist" aria-label="Choose what to share">
@@ -3619,7 +3672,7 @@ function App() {
 
                 {dataChannelReady ? (
                   <div className="peer-connected" role="status">
-                    <strong>Direct connection ready</strong>
+                    <strong>{isRelayed ? 'Relay connection ready' : 'Direct connection ready'}</strong>
                     <p>You can now send files or text to the receiving device.</p>
                   </div>
                 ) : connectionStatus === 'Reconnecting...' ? (
@@ -3713,7 +3766,7 @@ function App() {
                 {error && <p className="pairing-error" role="alert">{error}</p>}
                 {!dataChannelReady && !error && (
                   <p className="pairing-error" role="alert">
-                    The direct connection is unavailable. Reconnect before sending {shareMode === 'files' ? 'files' : 'text'}.
+                    The connection is unavailable. Reconnect before sending {shareMode === 'files' ? 'files' : 'text'}.
                   </p>
                 )}
               </>
@@ -3815,9 +3868,9 @@ function App() {
               <div className="peer-connected" role="status">
                 <strong>
                   {senderTemporarilyDisconnected
-                    ? 'Direct connection ready!'
+                    ? 'Connection ready!'
                     : dataChannelReady
-                      ? 'Direct connection ready!'
+                      ? (isRelayed ? 'Relay connection ready!' : 'Direct connection ready!')
                       : 'Device paired!'}
                 </strong>
 
@@ -3826,7 +3879,7 @@ function App() {
                     ? 'You can now receive files or text from the other device.'
                     : dataChannelReady
                       ? 'You can now receive files or text from the other device.'
-                      : 'Negotiating a direct connection...'}
+                      : 'Negotiating a connection...'}
                 </p>
               </div>
             )}

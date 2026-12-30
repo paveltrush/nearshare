@@ -4,7 +4,7 @@ const steps = [
   { title: 'Open NearShare on two devices.', text: 'Visit the website on the device you want to send from and the device you want to receive on.' },
   { title: 'Connect using a pairing code.', text: 'The receiving device displays a unique code. Enter that code on the sending device to connect them.' },
   { title: 'Establish a direct connection.', text: 'NearShare uses a signaling service to help the devices find each other and establish a WebRTC connection.' },
-  { title: 'Transfer your content.', text: 'Once connected, files and text can be exchanged directly between the browsers.' },
+  { title: 'Transfer your content.', text: 'Once connected, files and text are exchanged directly between the browsers, or through an encrypted relay if no direct route is available.' },
 ]
 
 const useCases = [

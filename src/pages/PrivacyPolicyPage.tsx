@@ -30,7 +30,7 @@ function PrivacyPolicyPage() {
     <StaticPageLayout title="Privacy Policy | NearShare">
       <section>
         <h1>Privacy Policy</h1>
-        <p className="page-meta">Last updated: December 28, 2026</p>
+        <p className="page-meta">Last updated: December 29, 2026</p>
       </section>
 
       <section className="page-section">
@@ -61,8 +61,13 @@ function PrivacyPolicyPage() {
           </li>
         </ul>
         <p>
+          If your network does not allow a direct connection, the encrypted data is forwarded through a NearShare relay
+          (TURN) server. The relay cannot decrypt your files or text and does not store them. It does process network
+          information, such as IP addresses and the amount of data transferred.
+        </p>
+        <p>
           NearShare does not intend to upload or store the contents of your shared files and text on its servers as part
-          of the normal transfer process. The content is exchanged between the connected devices.
+          of the normal transfer process.
         </p>
         <p>
           Your files and text are encrypted in transit through the WebRTC connection, helping protect their contents
